@@ -108,7 +108,33 @@ export function formatNumber8(n: string): string {
   return /^\d{8}$/.test(n) ? `${n.slice(0, 4)}   ${n.slice(4)}` : n
 }
 
-/** 末 3 碼（六獎／增開六獎）；短號碼不分組，加寬字距就夠。 */
-export function formatTail3(n: string): string {
-  return n.split('').join(' ')
+/**
+ * 末 3 碼一律**緊排**（`937` 而不是 `9 3 7`）。
+ *
+ * v0.1.0 是每位加空白，理由是「跟 8 碼號碼長得不一樣」。實機回饋之後改掉：
+ * 使用者是拿手上發票的末 3 碼去做**集合比對**，`937` 這 3 個字要是一個「塊」才比得快；
+ * 拆成 `9 3 7` 等於強迫逐位讀，正好是 UIUX.md §4.2 判定 8 碼方案④「每位加空白」最慢的那個毛病，
+ * 只是縮小到 3 位。分辨「這是末碼不是全碼」改由**卡片標題**負責，不靠字距。
+ *
+ * 組與組之間才是要拉開的地方：`TAIL_GAP` 12 格（60px）。一組 3 碼寬約 36px，
+ * 所以組間空隙比一整組還寬——六種排法同屏比過（shots/U2-tail-compare.png、UIUX.md §4），
+ * 40px 已經分得開，60px 是三個獨立的島，不可能看成一串。這是本次改版的主要驗證項。
+ */
+export const TAIL_GAP = ' '.repeat(12)
+
+/**
+ * 末 3 碼中 200 元的**完整集合**——這支 app 第一屏的全部內容。
+ *
+ * 兩個來源合起來才是完整答案：
+ *   1. 六獎＝**頭獎**各組的末 3 碼（不是特別獎／特獎的末 3 碼，那兩個必須 8 碼全同）
+ *   2. 增開六獎＝另外公布的末 3 碼
+ * 去重是必要的：頭獎不同組可能撞末 3 碼，增開六獎也可能跟頭獎末碼重覆；
+ * 集合裡出現兩個一樣的號碼會讓人以為自己看錯。重覆時算在六獎（可能再中更大的獎）。
+ * 排序：升冪。集合變大時（法規允許頭獎到 10 組）有序才掃得動。
+ */
+export function winningTails(draw: Draw): { sixth: string[]; addSixth: string[] } {
+  const sixth = [...new Set(draw.firstPrizes.filter(p => /^\d{8}$/.test(p)).map(p => p.slice(-3)))].sort()
+  const taken = new Set(sixth)
+  const addSixth = [...new Set(draw.addSixth.filter(t => /^\d{3}$/.test(t)))].filter(t => !taken.has(t)).sort()
+  return { sixth, addSixth }
 }

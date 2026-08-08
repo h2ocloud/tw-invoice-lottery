@@ -24,6 +24,8 @@ export const SEED_DRAWS: Array<Omit<Draw, 'label' | 'origin' | 'fetchedAt'>> = [
     spcPrizes: ['85941329'],
     firstPrizes: ['07225810', '20231230', '83518781'],
     addSixth: [],
-    claimPeriod: '115/6/6 - 115/9/5',
+    // ⚠️ 不是推算的 115/9/5——9/5 週六、9/6 週日，公告順延到 9/7。
+    // 兌領期末日一律照公告，不要「順手改成算得出來的那個」（見 docs/SA.md §4）。
+    claimPeriod: '115/6/6 - 115/9/7',
   },
 ]

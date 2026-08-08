@@ -106,6 +106,65 @@ export function nextDrawText(term: string): string {
   return `${d.getMonth() + 1}/${d.getDate()} 開獎`
 }
 
+// ---------- 兌領期 ----------
+
+/**
+ * 兌領期間。《統一發票給獎辦法》第 8 條第 1 項原文：
+ *   「中獎人應於開獎日之次月六日起三個月內，向代發獎金單位領獎」
+ *
+ * ⚠️ **算出來的日期不保證等於公告日期。** 期間末日遇例假日會順延，而順延規則
+ * 並未寫在給獎辦法裡（是行政期間計算的一般原則），財政部逐期公告才是準的：
+ *   11505：算 115/8/6 - 115/11/5，公告也是 115/11/5 ✅
+ *   11503：算 115/6/6 - 115/9/5， 公告是 **115/9/7**（9/5 週六、9/6 週日 → 順延） ❌
+ * 所以有公告字串就一律以公告為準（`claimInfo` 先 parse 再 fallback），
+ * 只有 fallback 時 `exact` 才是 false，畫面上不顯示「剩 N 天」倒數。
+ */
+export function estimateClaimWindow(term: string): { start: Date; end: Date } {
+  const d = drawDate(term)
+  const start = new Date(d.getFullYear(), d.getMonth() + 1, 6)
+  return { start, end: new Date(start.getFullYear(), start.getMonth() + 3, 5) }
+}
+
+/** 解析公告頁那行的產出（`115/8/6 - 115/11/5`，民國年）。 */
+export function parseClaimWindow(text: string): { start: Date; end: Date } | null {
+  const m = text.match(/^\s*(\d+)\/(\d+)\/(\d+)\s*-\s*(\d+)\/(\d+)\/(\d+)\s*$/)
+  if (!m) return null
+  const n = m.slice(1).map(Number)
+  return {
+    start: new Date(n[0] + 1911, n[1] - 1, n[2]),
+    end: new Date(n[3] + 1911, n[4] - 1, n[5]),
+  }
+}
+
+export interface ClaimInfo {
+  start: Date
+  end: Date
+  /** `before`＝還沒開始領、`open`＝可以領、`expired`＝過期 */
+  state: 'before' | 'open' | 'expired'
+  /** 距截止日還有幾天（過期為負） */
+  daysLeft: number
+  /** true＝來自公告字串；false＝自己推算的，可能因假日順延而早 1~3 天 */
+  exact: boolean
+}
+
+export function claimInfo(d: Pick<Draw, 'term' | 'claimPeriod'>, now = new Date()): ClaimInfo {
+  const parsed = parseClaimWindow(d.claimPeriod ?? '')
+  const w = parsed ?? estimateClaimWindow(d.term)
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const daysLeft = Math.round((w.end.getTime() - today.getTime()) / 86_400_000)
+  return {
+    ...w,
+    state: today < w.start ? 'before' : daysLeft < 0 ? 'expired' : 'open',
+    daysLeft,
+    exact: parsed !== null,
+  }
+}
+
+/** 民國年月日，例如 `115/11/5`。 */
+export function rocDate(d: Date): string {
+  return `${d.getFullYear() - 1911}/${d.getMonth() + 1}/${d.getDate()}`
+}
+
 // ---------- 解析 ----------
 
 /**
@@ -261,10 +320,14 @@ export function seedDraw(now = new Date()): Draw | null {
 
 // ---------- 快取：一期只變一次，過期點就是下一次開獎 ----------
 
-// v2：特獎從單一字串改成陣列（法規允許 1~3 組）。schema 一改就要跳版強制重抓——
-// 沒跳版的話舊快取會以舊形狀被讀進來，對獎時 `spcPrizes.includes` 直接炸掉（實測踩過）。
-const DRAW_KEY = 'eveninvoice.draw.v2'
+// v3：從「單一期別」改成「期別 → Draw 的字典」（眼鏡上要能上滑切到上一期，兩期都得留著）。
+// **schema 一改就要跳版**——v1→v2 那次忘了跳版，舊快取以舊形狀被讀進來，
+// 對獎時 `spcPrizes.includes` 直接炸掉，打到每個從舊版升級上來的使用者（QA.md D-7）。
+// 跳版之後舊 key 自然被忽略（連讀都不會讀到），第一次開會重抓一次，不會崩。
+const DRAW_KEY = 'eveninvoice.draws.v3'
 const LIST_KEY = 'eveninvoice.invoices.v1'
+/** 快取保留幾期。眼鏡只會用到當期＋上一期，多留兩期給手機端往回翻。 */
+const CACHE_KEEP = 4
 
 /** SDK 的 KV 只吃字串。 */
 export interface Kv {
@@ -310,23 +373,46 @@ function isDraw(d: unknown): d is Draw {
     && Array.isArray(x.addSixth)
 }
 
-export async function readDrawCache(kv: Kv): Promise<Draw | null> {
+async function readDrawMap(kv: Kv): Promise<Record<string, Draw>> {
   const raw = await kvGet(kv, DRAW_KEY)
-  if (!raw) return null
+  if (!raw) return {}
+  const out: Record<string, Draw> = {}
   try {
-    const d: unknown = JSON.parse(raw)
-    if (!isDraw(d)) {
-      console.warn('[lottery] 快取格式不符，忽略並重抓')
-      return null
+    const j: unknown = JSON.parse(raw)
+    if (!j || typeof j !== 'object' || Array.isArray(j)) return {}
+    const bad: string[] = []
+    for (const [term, d] of Object.entries(j as Record<string, unknown>)) {
+      if (isDraw(d)) out[term] = { ...d, origin: 'cache' }
+      else bad.push(term)
     }
-    return { ...d, origin: 'cache' }
+    // 舊版的單筆 schema 會讓每個欄位都變成一個「壞期別」，一次講完就好
+    if (bad.length) console.warn('[lottery] 快取格式不符，忽略並重抓:', bad.join(','))
   } catch {
-    return null
+    return {}
   }
+  return out
+}
+
+/** 讀某一期的快取。 */
+export async function readDrawCache(kv: Kv, term: string): Promise<Draw | null> {
+  return (await readDrawMap(kv))[term] ?? null
+}
+
+/** 讀快取裡最新的一期（全部抓失敗時的降級來源，至少有東西看）。 */
+export async function readNewestDrawCache(kv: Kv): Promise<Draw | null> {
+  const map = await readDrawMap(kv)
+  // 期別碼 yyyMM 是零填補的定長字串，字典序＝時間序
+  const newest = Object.keys(map).sort().pop()
+  return newest ? map[newest] : null
 }
 
 export async function writeDrawCache(kv: Kv, draw: Draw): Promise<void> {
-  await kvSet(kv, DRAW_KEY, JSON.stringify(draw))
+  const map = await readDrawMap(kv)
+  map[draw.term] = draw
+  const keep = Object.keys(map).sort().slice(-CACHE_KEEP)
+  const trimmed: Record<string, Draw> = {}
+  for (const t of keep) trimmed[t] = map[t]
+  await kvSet(kv, DRAW_KEY, JSON.stringify(trimmed))
 }
 
 export async function readInvoices(kv: Kv): Promise<string[]> {

@@ -1,6 +1,6 @@
 # SD — 系統設計
 
-EvenInvoice / Even Realities G2 · v0.1.0 · 2026-08-08
+EvenInvoice / Even Realities G2 · v0.2.0 · 2026-08-08
 
 ---
 
@@ -10,8 +10,8 @@ EvenInvoice / Even Realities G2 · v0.1.0 · 2026-08-08
 ┌──────────────────────── 手機 Even app（WebView）─────────────────────────┐
 │                                                                          │
 │   index.html ── companion 頁（等寬終端風）                                 │
-│      ├─ 鏡射眼鏡當下那張卡                                                 │
-│      ├─ 期別前後翻 / 重新抓取                                              │
+│      ├─ 鏡射眼鏡當下那張卡 + 兌領期限                                      │
+│      ├─ 期別前後翻（不受 MAX_BACK 限制）/ 重新抓取                          │
 │      └─ 我的發票號碼 textarea → 存檔並比對                                  │
 │                                                                          │
 │   src/main.ts ── 控制層                                                   │
@@ -22,8 +22,8 @@ EvenInvoice / Even Realities G2 · v0.1.0 · 2026-08-08
 │      └─ 送畫面佇列 push()（去重 + 序列化）                                  │
 │           │                     │                    │                   │
 │   src/lottery.ts          src/prize.ts          src/status.ts            │
-│   期別推算 / 抓取           對獎規則              時間 / 天氣               │
-│   解析 / 快取              號碼排版                                        │
+│   期別推算 / 兌領期         對獎規則              時間字串                  │
+│   抓取 / 解析 / 多期快取     末3碼集合 / 號碼排版                            │
 │      │                                                                   │
 │      └─ src/seed.ts  內建快照（真實資料）                                   │
 │                                                                          │
@@ -33,7 +33,7 @@ EvenInvoice / Even Realities G2 · v0.1.0 · 2026-08-08
         ┌──────────────────────┐        ┌───────────────────────────────┐
         │  G2 眼鏡 576×288     │        │ r.jina.ai                     │
         │  4-bit 灰階 · 綠色    │        │   └→ etax.nat.gov.tw 公告頁    │
-        │  3 個文字容器         │        │ open-meteo.com（天氣）         │
+        │  3 個文字容器         │        │                               │
         └──────────────────────┘        └───────────────────────────────┘
 ```
 
@@ -42,10 +42,10 @@ EvenInvoice / Even Realities G2 · v0.1.0 · 2026-08-08
 | 檔案 | 職責 | 不負責 |
 |---|---|---|
 | `main.ts` | 容器、事件、卡片組裝、排版、companion UI | 不知道獎項規則、不知道資料怎麼來 |
-| `lottery.ts` | 期別數學、三層抓取、HTML 解析、KV 快取 | 不做對獎、不碰畫面 |
-| `prize.ts` | 對獎規則、清單解析、號碼字串排版 | 不做網路、不碰畫面 |
+| `lottery.ts` | 期別數學、**兌領期計算**、三層抓取、HTML 解析、**多期 KV 快取** | 不做對獎、不碰畫面 |
+| `prize.ts` | 對獎規則、**末 3 碼中獎集合**、清單解析、號碼字串排版 | 不做網路、不碰畫面 |
 | `seed.ts` | 內建真實快照 | 純資料 |
-| `status.ts` | 時間字串、天氣 | — |
+| `status.ts` | 時間字串（v0.2.0 移除天氣，見 UIUX.md §2） | — |
 
 `prize.ts` 與 `lottery.ts` 都不碰 DOM／SDK，所以 `logic_test.mjs` 可以在 node 直接測。
 
@@ -59,37 +59,59 @@ EvenInvoice / Even Realities G2 · v0.1.0 · 2026-08-08
 readInvoices(bridge) ──→ invoices[]
         │
         ▼
-load()
-  ├─ wanted = viewTerm ?? latestDrawnTerm(now)
-  ├─ readDrawCache(bridge)
-  │     └─ cache.term === wanted ？ ──是──→ draw = cache（origin='cache'）→ 出畫面，結束
-  │                                          ↑ 一期只變一次，命中就完全不碰網路
+loadBase()                                   ← 只負責 offset 0（最新一期）
+  ├─ wanted = latestDrawnTerm(now)
+  ├─ readDrawCache(bridge, wanted)
+  │     └─ 命中 ？ ──是──→ baseTerm = wanted，draw = cache → 出畫面，結束
+  │                        ↑ 一期只變一次，命中就完全不碰網路
   ├─ fetchDraw()
   │     ├─ fetchTerm(wanted)
   │     │     ├─ SOURCE_URL（空就跳過）
   │     │     └─ r.jina.ai → etax → parseDrawPage()
   │     └─ 抓不到 → fetchTerm(wanted - 1 期) → 成功則 pendingTerm = wanted
   │
-  ├─ 成功 → writeDrawCache() → draw（origin='remote'）
-  └─ 失敗 → draw = cache ?? seedDraw()，degraded = true
+  ├─ 成功 → writeDrawCache() → baseTerm = 實際抓到的那期
+  └─ 失敗 → readNewestDrawCache() ?? seedDraw()，degraded = true
         │
         ▼
 recheck()  hits = checkAll(invoices, draw)  （依獎金由大到小排序）
         ▼
 render()   buildCards() → renderBody() / renderTopbar() / hint → mirror()
+        ▼
+prefetchPrev()   背景 ensureTerm(baseTerm − 1 期)   ← 上滑時才不用等網路
+```
+
+### 換期別（v0.2.0 新增）
+
+```
+上滑 ──→ goTerm(+1) ──→ 擋在 MAX_BACK=1 ──→ setOffset(1)
+下滑 ──→ goTerm(-1) ──→ 擋在 0          ──→ setOffset(0)
+手機 ◀ 上期 / 下期 ▶ ──→ setOffset(termOffset ± 1)   ← 不受 MAX_BACK 限制
+
+setOffset(n)
+  ├─ term = shiftTerm(baseTerm, -n)
+  ├─ loaded[term] 有 ？ ──是──→ 直接切（背景已預抓，通常是這條）
+  ├─ 否 → loading=true → 出「讀取中」→ ensureTerm(term)
+  │        └─ 記憶體 → 快取 → 連線；同期別的併發呼叫共用同一個 promise
+  ├─ 抓不到 → termError = 'XX 期查無資料'
+  └─ cardIndex = 0（每期都從末 3 碼那張開始）→ recheck() → render()
 ```
 
 ### 使用者互動
 
+兩個正交軸：**卡片走 tap、期別走上下滑**。v0.1.0 的上下滑是反向翻卡，跟 tap 重複
+（4 個手勢裡有 2 個做同一件事），改掉之後手勢預算才夠用。
+
 ```
-眼鏡 tap / 下滑 ──→ step(+1) ──→ cardIndex 循環 ──→ render()
-眼鏡 上滑       ──→ step(-1)
+眼鏡 tap        ──→ step(+1) ──→ cardIndex 循環 ──→ render()
+眼鏡 上滑       ──→ goTerm(+1)  上一期
+眼鏡 下滑       ──→ goTerm(-1)  回最新一期
 眼鏡 double-tap ──→ shutDownPageContainer(1)
-眼鏡 前景進入   ──→ render()，若期別已跳號則重新 load()
+眼鏡 前景進入   ──→ render()，若在 offset 0 且期別已跳號則重新 loadBase()
 
 手機 存檔並比對 ──→ parseInvoiceList() → writeInvoices() → recheck() → render()
-手機 上期/下期  ──→ viewTerm = ±1 期 → load(force)
-手機 重新抓取   ──→ load(force=true)   ← 略過快取捷徑，強制回源
+手機 上期/下期  ──→ setOffset(termOffset ± 1)
+手機 重新抓取   ──→ loadBase(force=true)   ← 略過快取捷徑，強制回源
 ```
 
 ---
@@ -124,15 +146,16 @@ render()   buildCards() → renderBody() / renderTopbar() / hint → mirror()
 
 | 條件 | 卡片 |
 |---|---|
+| 一律（**第一張**） | ⭐ 末 3 碼速查：六獎 ∪ 增開六獎，一行 4 組、最多 4 行，超過 16 個自動分卡標 `1-16/23` |
 | `invoices.length > 0` | 我的發票（中了 N 張 / 這期都沒中） |
 | 一律 | 特別獎 |
 | 一律 | 特獎（1~3 組同屏） |
 | 一律 | 頭獎（每張最多 4 組，超過自動分卡並標 `1-4/10`） |
-| 一律 | 六獎末碼速查（每行 3 組，最多 4 行） |
-| `addSixth.length > 0` | 增開六獎 |
-| 一律 | 資料（期別 / 領獎期限 / 下期開獎 / 來源） |
+| 一律 | 資料（期別 / 開獎日 / 兌領期間 / 下期開獎 / 來源） |
 
-→ 5 張（無發票、無增開六獎、頭獎 3 組）到 9 張（頭獎 10 組 + 增開六獎 + 我的發票）。
+→ 5 張（無發票、頭獎 3 組）到 8 張（頭獎 10 組 + 我的發票）。
+增開六獎 v0.1.0 是獨立一張卡，v0.2.0 併進第一張——它沒有完整 8 碼，
+不屬於「完整號碼」那一層，而且跟六獎同額，對使用者是同一個問題的答案。
 
 ---
 
@@ -143,9 +166,9 @@ G2：576 × 288，LVGL 行高固定 27px，`TextContainerProperty` **沒有字�
 
 | ID | name | x | y | w | h | padding | isEventCapture | 內容 |
 |---|---|---|---|---|---|---|---|---|
-| 5 | topbar | 0 | 4 | 576 | 39 | 6 | 0 | `天氣 期別` … `i/N` … `日期 星期 時間` |
+| 5 | topbar | 0 | 4 | 576 | 39 | 6 | 0 | `[上期] 期別` … `i/N` … `日期 星期 時間` |
 | 1 | body | 0 | 49 | 576 | 199 | 8 | **1** | 卡片本體 |
-| 2 | hint | 0 | 248 | 576 | 40 | 4 | 0 | 資料狀態（正常時空白） |
+| 2 | hint | 0 | 248 | 576 | 40 | 4 | 0 | 兌領期限；降級狀態優先蓋掉 |
 
 推導：
 
@@ -162,6 +185,9 @@ INNER_W  = 576 − 2×8 = 560
 - `borderWidth: 0`（模擬器 v0.7.0 起 `border_color` 預設 0＝隱形，與眼鏡一致）。
 - **垂直位置**：`vcenter()` 的餘數往下取（`ceil` 不是 `floor`）。G2 舒適視區偏下，
   置中偏上會逼使用者把眼睛往上抬。實測差一行（27px）觀感差很多。
+- **`spread` 旗標**（v0.2.0）：末 3 碼速查卡專用。6 行配額有剩時先在標題後插一個空行，
+  還有剩就在註腳前再插一個，讓號碼那行落在 y≈138–165（畫面中線 144）。
+  行數用滿時空行自動消失，退化成緊排而不是溢出。
 
 ---
 
@@ -171,8 +197,12 @@ INNER_W  = 576 − 2×8 = 560
 
 | Key | 內容 | 失效條件 | 寫入時機 |
 |---|---|---|---|
-| `eveninvoice.draw.v2` | 一整期的 `Draw` | `cache.term !== 期別推算結果`、或形狀驗證不過 | 每次成功抓取 |
+| `eveninvoice.draws.v3` | **`{ 期別: Draw }` 字典，保留最新 4 期** | 查不到該期別、或該筆形狀驗證不過 | 每次成功抓取（合併進字典後整包寫回） |
 | `eveninvoice.invoices.v1` | 使用者的發票號碼字串陣列 | 永不（使用者自己清） | 按「存檔並比對」／「清空」 |
+
+**v2 → v3 為什麼要跳版**：眼鏡上要能上滑切到上一期，兩期都得留著，所以快取從「單筆 `Draw`」
+改成「期別 → `Draw` 的字典」。這是 schema 變更，不跳版的話舊 key 的單筆物件會被當成字典讀，
+每個欄位名（`term`、`superPrize`…）都會變成一個假期別。跳版之後舊 key 連讀都不會讀到。
 
 - **命中即完全不碰網路**：`cache.term === wanted` 就直接出畫面，連 fetch 都不發。
   好處是離線、地下室、飛航模式全都正常；代價是官方若事後更正號碼不會自動更新
@@ -181,10 +211,13 @@ INNER_W  = 576 − 2×8 = 560
   失敗才退瀏覽器 `localStorage`；讀取時反過來。這樣在瀏覽器直開 dev server 也能用。
 - 快取只寫「真的抓成功」的資料。內建快照 (`origin='seed'`) **不會**寫進快取，
   避免假資料把自己洗成看起來像真的。
-- **schema 改了就要跳 key 版號**。v1→v2 是因為特獎從單一字串改成陣列；沒跳版的話
-  舊快取會以舊形狀被讀進來，對獎時 `spcPrizes.includes` 直接崩潰（實測踩過，見 QA.md D-7）。
-  除了跳版，`readDrawCache()` 還會用 `isDraw()` 驗一次形狀——以後再忘了跳版，
+- **schema 改了就要跳 key 版號**。v1→v2 是特獎從單一字串改成陣列，v2→v3 是單筆改成多期字典。
+  v1→v2 那次忘了跳版，舊快取以舊形狀被讀進來，對獎時 `spcPrizes.includes` 直接崩潰
+  （實測踩過，見 QA.md D-7），而且會打到每一個從舊版升級上來的使用者。
+  除了跳版，`readDrawMap()` 還會逐筆用 `isDraw()` 驗形狀——以後再忘了跳版，
   最壞情況只是多抓一次而不是白畫面。
+- **背景預抓上一期**：`loadBase()` 出畫面之後才跑 `prefetchPrev()`，不擋首屏。
+  同一期別的併發抓取（預抓 vs 使用者上滑）共用同一個 promise，不會抓兩次。
 
 ---
 
@@ -196,10 +229,10 @@ INNER_W  = 576 − 2×8 = 560
 | 抓不到但有快取 | fetch throw，`cached` 有值 | 顯示快取內容 | `離線 · 顯示 115年 5-6月 舊資料` |
 | 抓不到也沒快取 | fetch throw，`cached` 為 null | 顯示內建快照 | `內建快照 · 連上網路後自動更新` |
 | 網路 + 快取 + 內建全沒有 | `seedDraw()` 也回 null | `讀不到中獎號碼` / `連上網路後再開一次` | — |
-| 手動指定期別查無資料 | `viewTerm` 有值且 fetchTerm 回 null | `讀不到中獎號碼` / `115年 7-8月 查無資料` | — |
+| 切到某期查無資料 | `setOffset()` 後 `ensureTerm` 回 null | `讀不到中獎號碼` / `115年 7-8月 查無資料` | 同左（`termError`） |
 | 解析失敗（頁面改版） | `parseDrawPage` 回 null | 同「抓不到」 | 同上 |
 | 快取格式不符（schema 漂移） | `isDraw()` 驗證不過 | 忽略快取直接重抓 | — |
-| 天氣抓不到 | `fetchWeather` catch | 頂列左側不顯示溫度，其餘照常 | — |
+| 兌領期字串解析不到 | `parseClaimWindow` 回 null | 改用推算值，標「（推算）」 | 不顯示「剩 N 天」倒數 |
 
 **原則：眼鏡上只顯示「我現在能做什麼」，技術原因（`Load failed`、HTTP status）留在 console
 與手機那頁。**戴著眼鏡的人對錯誤字串無能為力。
@@ -220,7 +253,6 @@ INNER_W  = 576 − 2×8 = 560
 |---|---|---|---|---|
 | `r.jina.ai` | 把 etax 公告頁轉純文字並補 CORS | ✅（未登入約 20 req/min） | 抓不到新期別 | 快取 → 內建快照；`SOURCE_URL` 可切自架 |
 | `etax.nat.gov.tw` | 中獎號碼原始來源 | ✅ | 同上 | 同上 |
-| `api.open-meteo.com` | 頂列天氣 | ✅（回應帶 CORS） | 頂列少一段溫度 | 無（非核心） |
 | `@evenrealities/even_hub_sdk` | bridge | — | app 起不來 | 無 |
 | `@evenrealities/pretext` | 眼鏡字型像素級量測 | — | 排版失準 | 無 |
 
@@ -237,5 +269,10 @@ INNER_W  = 576 − 2×8 = 560
   實測 8 碼號碼在 27px 下只佔 560px 可用寬的 17%，一行綽綽有餘（詳見 UIUX.md），
   不值得為了字級犧牲反應速度。
 - **不自動輪播**：所以完全沒有換卡計時器，也就完全不受「模擬器計時器節流」影響。
-  唯一的計時器是頂列時鐘（每分鐘）與天氣（每 30 分鐘），停了也不影響核心功能。
+  唯一的計時器是頂列時鐘（每分鐘），停了也不影響核心功能。
+- **眼鏡上只退一期（`MAX_BACK = 1`）**：兌領期 3 個月、開獎週期 2 個月，
+  再往前一期一定過期（SA.md §4）。要查更舊的期別是手機上的事，眼鏡上限制住才不會迷路。
+- **不用兌領期去擋期別切換**：末日順延規則不在法規裡，推算值可能差 1~3 天。
+  切到上一期永遠允許，只是把狀態誠實標出來（`已逾兌領期 · 115/7/6 截止`）——
+  日期算錯時最壞是多顯示一屏，而不是把還能領的資料藏起來。
 - **快取命中就不回源**：見第 5 節，用手機頁「重新抓取」補。
