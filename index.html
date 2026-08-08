@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
+    <title>EvenInvoice</title>
+    <style>
+      /* 點陣終端感：等寬、方角、細線、磷光綠。字型全走系統內建，不外連 CDN。 */
+      :root {
+        --bg: #080A08;
+        --panel: #0E120E;
+        --line: #1C3524;
+        --fg: #C6EFD2;
+        --dim: #5C7A66;
+        --glow: #4DE07A;
+        --warn: #E0C24D;
+        --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Roboto Mono", monospace;
+      }
+      html, body {
+        margin: 0;
+        min-height: 100%;
+        background: var(--bg);
+        color: var(--fg);
+        font: 14px/1.5 var(--mono);
+        /* 擋掉 WebView 縮放、iOS 自動放大字級、橡皮筋捲動 */
+        touch-action: manipulation;
+        -webkit-text-size-adjust: 100%;
+        overscroll-behavior: none;
+      }
+      #app { display: flex; }
+      .term {
+        margin: auto;
+        width: 100%;
+        max-width: 680px;
+        padding: 18px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .hidden { display: none !important; }
+
+      .row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+      .brand { color: var(--glow); letter-spacing: 0.22em; font-size: 13px; }
+      .dim { color: var(--dim); font-size: 11px; letter-spacing: 0.12em; }
+      .warn { color: var(--warn); }
+
+      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+      .grid3 { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 8px; }
+
+      .btn {
+        appearance: none;
+        border: 1px solid var(--line);
+        border-radius: 0;
+        background: var(--panel);
+        color: var(--fg);
+        font: inherit;
+        font-size: 13px;
+        letter-spacing: 0.14em;
+        padding: 11px 0;
+        cursor: pointer;
+      }
+      .btn.sm { font-size: 11px; padding: 8px 0; letter-spacing: 0.12em; }
+      .btn.on { background: var(--glow); border-color: var(--glow); color: #06120A; }
+      .btn:active { border-color: var(--glow); }
+      .btn:disabled { opacity: 0.45; cursor: default; }
+
+      .mirror {
+        margin: 0;
+        min-height: 150px;
+        padding: 18px 16px;
+        box-sizing: border-box;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        color: var(--fg);
+        font: inherit;
+        font-size: 16px;
+        line-height: 1.8;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .status {
+        color: var(--dim);
+        font-size: 11px;
+        letter-spacing: 0.14em;
+        text-align: center;
+      }
+
+      .sect { border-top: 1px dashed var(--line); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+      .label { color: var(--dim); font-size: 11px; letter-spacing: 0.16em; }
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        min-height: 84px;
+        resize: vertical;
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: 0;
+        color: var(--fg);
+        font: inherit;
+        font-size: 14px;
+        padding: 10px;
+        letter-spacing: 0.08em;
+      }
+      textarea:focus { outline: none; border-color: var(--glow); }
+      .hits { margin: 0; padding: 0; list-style: none; font-size: 13px; }
+      .hits li { padding: 5px 0; border-bottom: 1px dotted var(--line); display: flex; justify-content: space-between; gap: 12px; }
+      .hits li:last-child { border-bottom: 0; }
+      .hits .num { letter-spacing: 0.18em; }
+      .hits .win { color: var(--glow); }
+      .note { margin: 0; color: var(--dim); font-size: 11px; line-height: 1.8; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
