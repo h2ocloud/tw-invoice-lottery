@@ -3,18 +3,24 @@
 import { readFileSync } from 'node:fs'
 import ts from 'typescript'
 
-const load = async (f) => {
-  const src = readFileSync(new URL(`./src/${f}`, import.meta.url), 'utf8')
-  const js = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText
-  return import('data:text/javascript;base64,' + Buffer.from(
-    js.replace(/from '\.\/seed'/g, `from 'data:text/javascript;base64,${Buffer.from(
-      ts.transpileModule(readFileSync(new URL('./src/seed.ts', import.meta.url), 'utf8'),
-        { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText).toString('base64')}'`)
-  ).toString('base64'))
-}
+// 把 src/*.ts 就地轉成 data: URL 模組載進來。相對 import 遞迴內嵌；
+// 裸模組名（pretext）在 data: URL 裡解不了，所以先換成絕對的 file: URL。
+const PRETEXT = import.meta.resolve('@evenrealities/pretext')
+const compile = (f) => ts.transpileModule(
+  readFileSync(new URL(`./src/${f}`, import.meta.url), 'utf8'),
+  { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } },
+).outputText
+const built = {}
+const bundle = (f) => built[f] ??= 'data:text/javascript;base64,' + Buffer.from(
+  compile(f)
+    .replace(/from '@evenrealities\/pretext'/g, `from '${PRETEXT}'`)
+    .replace(/from '\.\/(\w+)'/g, (_, dep) => `from '${bundle(`${dep}.ts`)}'`),
+).toString('base64')
+const load = (f) => import(bundle(f))
 
 const L = await load('lottery.ts')
 const P = await load('prize.ts')
+const Y = await load('layout.ts')
 
 let pass = 0, fail = 0
 const eq = (name, got, want) => {
@@ -81,17 +87,6 @@ const withAdd = { ...draw, addSixth: ['187'] }
 eq('增開六獎 末3 (00000187)', (h => h && `${h.tier.name} ${h.tier.amount}`)(P.checkInvoice('00000187', withAdd)), '增開六獎 200')
 eq('六獎優先於增開六獎（同額，名稱取六獎）', (h => h && h.tier.name)(P.checkInvoice('00000106', withAdd)), '六獎')
 
-console.log('\n=== 末 3 碼集合（第一屏的全部內容）===')
-eq('11505 六獎末3碼（去重 + 升冪）', P.winningTails(draw).sixth, ['106', '333', '937'])
-eq('11505 沒有增開六獎', P.winningTails(draw).addSixth, [])
-eq('頭獎撞末3碼只留一個', P.winningTails({ ...draw, firstPrizes: ['24121106', '99999106', '83663333'] }).sixth, ['106', '333'])
-eq('增開六獎併進集合並排序', P.winningTails({ ...draw, addSixth: ['442', '079'] }).addSixth, ['079', '442'])
-eq('增開六獎與六獎重覆時算六獎（集合不出現兩次）',
-  (r => [r.sixth, r.addSixth])(P.winningTails({ ...draw, addSixth: ['106', '079'] })), [['106', '333', '937'], ['079']])
-eq('頭獎 10 組 → 10 個末 3 碼全在集合裡', P.winningTails(manyFirst).sixth.length, 10)
-eq('法規上限 13 組（頭獎10+增開3）不會少一個',
-  (r => r.sixth.length + r.addSixth.length)(P.winningTails({ ...manyFirst, addSixth: ['185', '079', '442'] })), 13)
-
 console.log('\n=== 兌領期 ===')
 const ci = (term, claimPeriod, now) => L.claimInfo({ term, claimPeriod }, now)
 eq('11505 公告字串照用（115/8/6 - 115/11/5）',
@@ -141,30 +136,59 @@ eq('7 碼與 9 碼都丟掉', P.parseInvoiceList('1234567 123456789'), [])
 eq('空字串', P.parseInvoiceList(''), [])
 eq('checkAll 只回中獎的', P.checkAll(['38548029', '00000000', '99999106'], draw).map(h => h.tier.name), ['特別獎', '六獎'])
 
-console.log('\n=== 號碼排版 ===')
-eq('formatNumber8', P.formatNumber8('38548029'), '3854   8029')
-eq('formatNumber8 非 8 碼原樣', P.formatNumber8('123'), '123')
-eq('TAIL_GAP 是 12 格（60px）', P.TAIL_GAP.length, 12)
+console.log('\n=== 號碼排版（v0.3.0：5 碼 + 1 格空白 + 末 3 碼）===')
+eq('formatNumber8 5+3', P.formatNumber8('38548029'), '38548 029')
+eq('formatNumber8 頭獎', P.formatNumber8('24121106'), '24121 106')
+eq('formatNumber8 非 8 碼原樣（增開六獎的 3 碼）', P.formatNumber8('187'), '187')
+eq('formatNumber8 非數字原樣', P.formatNumber8('AB123456'), 'AB123456')
 
 console.log('\n=== 版面寬度（眼鏡實際字型量測，可用寬 560px、行高 27px）===')
 const { getTextWidth, measureTextWrap } = await import('@evenrealities/pretext')
 const INNER = 560
-const G = P.TAIL_GAP
-// 本次改版的核心可讀性主張：組間空隙必須比「一整組末 3 碼」還寬，才不可能被看成一串
-eq(`組間空隙(${getTextWidth(G)}px) > 一組末 3 碼最寬(${getTextWidth('477')}px)`, getTextWidth(G) > getTextWidth('477'), true)
+// 兩層分隔：號碼「內部」末 3 碼前只有 1 格空白，號碼「之間」是 GRID_GAP。
+// 外層必須遠大於內層，整行才不會塌成一條數字流。改小會被這條擋下來。
+eq(`號碼間欄距(${Y.GRID_GAP}px) ≥ 內部空格(${getTextWidth(' ')}px) 的 6 倍`, Y.GRID_GAP >= 6 * getTextWidth(' '), true)
+
+const table = (d) => Y.numberTable(d, INNER)
+const rows = table(draw)
+eq('11505 號碼表 3 列（特別獎/特獎/頭獎）', rows.length, 3)
+eq('頭獎 3 組並排在同一列', rows[2].items, ['24121 106', '28589 937', '83663 333'])
+eq('特別獎那列標記為「要 8 碼全同」', [rows[0].exact, rows[1].exact, rows[2].exact], [true, true, false])
+for (const r of rows) eq(`號碼表一列放得下(${String(getTextWidth(r.text)).padStart(3)}px) ${r.text.trimEnd()}`, measureTextWrap(r.text, INNER).lineCount, 1)
+
+// ⭐ 靜默截斷是這支 app 最嚴重的失效：法規上限的資料丟進去，印出來的號碼必須一個不少
+const legalMax = {
+  ...draw,
+  spcPrizes: ['10138845', '11112222', '33334444'],
+  firstPrizes: manyFirst.firstPrizes,
+  addSixth: ['185', '079', '442'],
+}
+const maxRows = table(legalMax)
+const printed = maxRows.flatMap(r => r.items).map(s => s.replace(/ /g, ''))
+eq('法規上限（特別獎1+特獎3+頭獎10+增開3）一個號碼都不漏',
+  printed, ['38548029', ...legalMax.spcPrizes, ...legalMax.firstPrizes, ...legalMax.addSixth])
+for (const r of maxRows) eq(`上限資料一列放得下(${String(getTextWidth(r.text)).padStart(3)}px)`, measureTextWrap(r.text, INNER).lineCount, 1)
+eq('頭獎第一列印獎金、續行印範圍（分頁後才知道自己在第幾組）',
+  maxRows.filter(r => r.text.startsWith('頭獎')).map(r => r.text.match(/(20萬|\d+(-\d+)?\/10)/)[1]), ['20萬', '4-6/10', '7-9/10', '10/10'])
+eq('增開六獎 3 碼原樣不加空格', maxRows.at(-1).items, ['185', '079', '442'])
+// 一張卡 5 列，超過就分卡（main.ts ROWS_PER_CARD）。上限資料 1+1+4+1 = 7 列 → 2 張卡
+eq('上限資料共 7 列 → 分成 2 張卡', [maxRows.length, Math.ceil(maxRows.length / 5)], [7, 2])
+// 極端假資料：20 組頭獎，純粹確認分頁邏輯不會吃掉號碼
+const absurd = { ...draw, firstPrizes: Array.from({ length: 20 }, (_, i) => String(11110000 + i * 111)) }
+eq('20 組頭獎（超出法規上限）也一個不漏', table(absurd).flatMap(r => r.items).length, 22)
+for (const r of table(absurd)) eq(`20 組頭獎一列放得下(${String(getTextWidth(r.text)).padStart(3)}px)`, measureTextWrap(r.text, INNER).lineCount, 1)
+// 最寬的號碼（4/7 都是 13px）：欄寬是量出來的，不是寫死 3 組
+const widest = { ...draw, superPrize: '47774777', spcPrizes: ['77447744'], firstPrizes: ['47474747', '77774444', '44447777'] }
+for (const r of table(widest)) eq(`最寬號碼一列放得下(${String(getTextWidth(r.text)).padStart(3)}px)`, measureTextWrap(r.text, INNER).lineCount, 1)
+for (const r of Y.ladderRows()) eq(`末碼階梯一列放得下(${String(getTextWidth(r)).padStart(3)}px) ${r}`, measureTextWrap(r, INNER).lineCount, 1)
+
 for (const s of [
-  // 末 3 碼速查卡（第一屏）
-  '末3碼   200元', '末3碼   200元   1-16/20',
-  ['106', '333', '937'].join(G),
-  ['477', '477', '477', '477'].join(G),            // 4 組最寬的情況
-  `增開  ${['185', '079', '442'].join(G)}`,
-  '末4~7碼再比 1千~4萬',
-  // 完整號碼卡
-  '特別獎   1,000萬', '3854   8029', '8 碼全同 · 末 3 碼不算',
-  '頭獎   20萬', '頭獎   20萬   1-4/10', '2412   1106', '末4碼1千 末5碼4千 末6碼1萬 末7碼4萬',
-  '特獎   200萬',
+  // 號碼表註腳
+  '特別獎·特獎 8 碼全同 · 末 3 碼不算', '頭獎末 3 碼相同即中 200 元',
+  // 末碼對獎卡
+  '末碼對獎   比頭獎號碼', '同時中多個獎只能領最高的一個',
   // 我的發票
-  '中了 2 張', '2412   1106   六獎 200元', '合計 400 元',
+  '中了 2 張', '24121 106   六獎 200元', '合計 400 元',
   '我的發票   12 張', '這期都沒中', '已比對 115年 5-6月', '…還有 7 張',
   // 資料卡
   '115年 5-6月   資料', '開獎 115/7/25', '兌領 115/8/6 - 115/11/5', '兌領 115/8/6 - 115/11/5（推算）',

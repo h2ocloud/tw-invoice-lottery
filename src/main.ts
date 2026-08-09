@@ -24,7 +24,8 @@ import {
   rocDate,
   type Draw,
 } from './lottery'
-import { checkAll, parseInvoiceList, formatNumber8, winningTails, TAIL_GAP, type Hit } from './prize'
+import { checkAll, parseInvoiceList, formatNumber8, type Hit } from './prize'
+import { numberTable, ladderRows } from './layout'
 import { dateTimeText } from './status'
 
 /**
@@ -34,10 +35,12 @@ import { dateTimeText } from './status'
  * G2 沒有相機，本來就掃不了條碼——這支 app 從頭到尾就是「把號碼放在你看得到的地方」，
  * 不是缺了掃描功能的對獎 app。
  *
- * v0.2.0 依實機回饋重排資訊層級（理由與取捨寫在 docs/UIUX.md §3）：
- *   第一屏＝**末 3 碼中 200 元的完整集合**（六獎＋增開六獎）。真實動線是先掃末 3 碼，
- *   不是從特別獎一路往下看——六獎中獎組數是 27,000 組，特別獎只有 1 組。
- *   完整 8 碼（特別獎／特獎／頭獎）退到第二層，tap 才看得到。
+ * v0.3.0 **推翻 v0.2.0 的主張**（完整檢討寫在 docs/UIUX.md §3）：
+ *   v0.2.0 把「末 3 碼速查表」當第一屏，理由是六獎中獎組數最多。
+ *   實機用下來是錯的——使用者要的是**邊看邊對完整號碼**，不是先查一份衍生出來的末碼集合。
+ *   v0.3.0 的第一屏＝**完整號碼表**，長得像財政部官網那張對獎表：
+ *     特別獎 / 特獎 / 頭獎（多組並排）各一列，每個號碼都是 `24121 106`（末 3 碼前一格空白）。
+ *   空白就是「從後往前比」的視覺分界（官網用紅色標末三碼，G2 只有單色綠，只能用空白）。
  *
  * 眼鏡端：tap 換下一張卡、上滑看上一期、下滑回最新一期、double-tap 離開。
  *         全手動不自動輪播——對獎的節奏由手上那疊發票決定，不該由計時器決定。
@@ -64,8 +67,13 @@ interface Card {
   head: string
   lines: string[]
   foot: string
-  /** true＝行數有剩時插入空行把主體推到畫面正中（只有末 3 碼速查卡要，見 renderBody） */
+  /** true＝行數有剩時插入空行，讓主體與標題／註腳拉開（見 renderBody） */
   spread?: boolean
+  /**
+   * true＝`lines` 已經是排好欄位的表格，整塊共用同一個縮排。
+   * 逐行置中會把每一列各自推到中間，欄就對不齊了——表格必須整塊一起移。
+   */
+  table?: boolean
 }
 
 /** offset 0 那一期的期別碼。可能不是推算值——推算的那期還沒公告時會退一期。 */
@@ -129,6 +137,16 @@ function center(line: string, inner = INNER_W): string {
   if (!line) return ''
   const pad = Math.max(0, Math.round((inner - getTextWidth(line)) / 2 / SPACE_W))
   return ' '.repeat(pad) + line
+}
+
+/**
+ * 整塊置中：所有列共用同一個縮排（用最寬那一列算），欄位才不會因為逐行置中而錯開。
+ * 空字串保持空的，不要塞出一行只有空白的內容（LVGL 會把它算進捲動高度）。
+ */
+function centerBlock(lines: string[]): string[] {
+  const widest = Math.max(0, ...lines.map(getTextWidth))
+  const pad = ' '.repeat(Math.max(0, Math.round((INNER_W - widest) / 2 / SPACE_W)))
+  return lines.map(l => (l ? pad + l : l))
 }
 
 /**
@@ -197,59 +215,36 @@ function chunk<T>(list: T[], size: number): T[][] {
   return out
 }
 
-/**
- * 標題 1 行 + 註腳 1 行之後，號碼最多只剩這麼多行。超過就分卡——
- * **中獎號碼被靜默截斷是這支 app 最嚴重的失效**（使用者會以為自己沒中）。
- * 法規允許頭獎 3~10 組，實務上長年 3 組，但不能賭。
- */
-const LINES_PER_CARD = 4
-/**
- * 一行排幾組末 3 碼。4 組（最寬 `477` × 4 + 3×60px 間距 = 336px）用掉 560px 的 60%，
- * 一次注視就掃得完；再多會逼眼睛橫向掃描，反而變慢。
- * 4 組 × 4 行 = 一張卡 16 組，超過法規上限（頭獎 10 + 增開六獎 3 = 13），所以實務上不會分卡，
- * 但分卡邏輯還是留著——寧可多一張卡也不能少一個號碼。
- */
-const TAILS_PER_LINE = 4
+// ---------- ⭐ 第一屏：完整號碼表 ----------
+
+/** 一張卡的號碼列上限＝6 行配額扣掉註腳 1 行。 */
+const ROWS_PER_CARD = BODY_LINES - 1
 
 /**
- * ⭐ 第一屏：末 3 碼中 200 元的完整集合。
- *
- * 註腳只講「再比下去還有什麼」，而且要**比號碼那行短**——第一版寫了完整的獎金階梯
- * （`末4碼1千 末5碼4千 末6碼1萬 末7碼4萬`，494px），結果整個畫面最寬最密的一行是註腳，
- * 主角反而被壓下去。階梯搬到頭獎卡（那裡才是真的要一位一位比對的地方）。
- *
- * 防呆（「特別獎末 3 碼也算中」是市面上最普遍的誤解）放在特別獎／特獎卡的註腳，
- * 不放這裡——這張卡列出來的本來就是正確集合，在正確的地方講錯誤只會增加雜訊。
+ * ⭐ 完整號碼表，排版本身在 `layout.ts`（那裡有測試守著寬度與「一個號碼都不漏」）。
+ * 這裡只負責把列切成卡片，並決定每一頁的註腳。
  */
-function tailCards(d: Draw): Card[] {
-  const { sixth, addSixth } = winningTails(d)
-  const rows: Array<{ text: string; count: number }> = []
-  for (const r of chunk(sixth, TAILS_PER_LINE)) rows.push({ text: r.join(TAIL_GAP), count: r.length })
-  // 增開六獎不是從頭獎衍生的，比再多碼也只有 200 元，所以另起一行標明，不跟六獎混排
-  for (const r of chunk(addSixth, TAILS_PER_LINE)) rows.push({ text: `增開  ${r.join(TAIL_GAP)}`, count: r.length })
-  if (!rows.length) return []
-
-  const total = sixth.length + addSixth.length
-  const pages = chunk(rows, LINES_PER_CARD)
-  let seen = 0
-  return pages.map(page => {
-    const from = seen + 1
-    seen += page.reduce((s, r) => s + r.count, 0)
-    const range = pages.length > 1 ? `   ${from}-${seen}/${total}` : ''
-    return {
-      head: `末3碼   200元${range}`,
-      lines: page.map(r => r.text),
-      foot: '末4~7碼再比 1千~4萬',
-      spread: true,
-    }
-  })
+function numberTableCards(d: Draw): Card[] {
+  return chunk(numberTable(d, INNER_W), ROWS_PER_CARD).map(page => ({
+    head: '',
+    lines: page.map(r => r.text),
+    // 「特別獎末 3 碼也算中」是市面上最普遍的誤解，而這一版把末 3 碼隔開來排，
+    // 等於在畫面上暗示末 3 碼有意義——所以有印到這兩個獎的那一頁一定要把規則講明白。
+    // 只有頭獎的續頁講的則是另一件事：那裡末 3 碼真的算。
+    foot: page.some(r => r.exact) ? '特別獎·特獎 8 碼全同 · 末 3 碼不算' : '頭獎末 3 碼相同即中 200 元',
+    spread: true,
+    table: true,
+  }))
 }
 
-function prizeCard(name: string, amountText: string, numbers: string[], foot: string): Card {
+/** 末碼獎金階梯自己一張卡（v0.2.0 是第一屏的註腳，把主角壓下去了，見 QA.md D-10）。 */
+function ladderCard(): Card {
   return {
-    head: `${name}   ${amountText}`,
-    lines: numbers.map(n => formatNumber8(n)),
-    foot,
+    head: '末碼對獎   比頭獎號碼',
+    lines: ladderRows(),
+    foot: '同時中多個獎只能領最高的一個',
+    spread: true,
+    table: true,
   }
 }
 
@@ -272,20 +267,6 @@ function myInvoiceCard(d: Draw): Card {
   }
 }
 
-function firstPrizeCards(d: Draw): Card[] {
-  const groups = chunk(d.firstPrizes, LINES_PER_CARD)
-  return groups.map((g, i) => {
-    const from = i * LINES_PER_CARD + 1
-    const range = groups.length > 1 ? `   ${from}-${from + g.length - 1}/${d.firstPrizes.length}` : ''
-    return {
-      head: `頭獎   20萬${range}`,
-      lines: g.map(formatNumber8),
-      // 末碼獎金階梯放這張卡：要一位一位往回比對的號碼就在眼前
-      foot: '末4碼1千 末5碼4千 末6碼1萬 末7碼4萬',
-    }
-  })
-}
-
 function infoCard(d: Draw): Card {
   const lines: string[] = []
   const c = claimInfo(d)
@@ -297,8 +278,8 @@ function infoCard(d: Draw): Card {
 }
 
 /**
- * 卡片順序＝資訊層級。第一層是「我中 200 了嗎」，第二層才是完整號碼。
- * 見 docs/UIUX.md §3；v0.1.0 的公告順序（特別獎→特獎→頭獎→六獎）已經廢棄。
+ * 卡片順序＝資訊層級。第一屏就是完整號碼表（v0.3.0 的核心改動，見 docs/UIUX.md §3）；
+ * 衍生規則（末碼階梯）跟自己的發票排在後面，因為它們都不是「拿發票在比」的那一刻要看的東西。
  */
 function buildCards(): Card[] {
   if (loading) return [{ head: '', lines: ['讀取中獎號碼…'], foot: '' }]
@@ -312,12 +293,9 @@ function buildCards(): Card[] {
     }]
   }
   const out: Card[] = []
-  out.push(...tailCards(draw))
+  out.push(...numberTableCards(draw))
   if (invoices.length) out.push(myInvoiceCard(draw))
-  out.push(prizeCard('特別獎', '1,000萬', [draw.superPrize], '8 碼全同 · 末 3 碼不算'))
-  // 特獎法規允許 1~3 組（實務上長年 1 組），解析器把抓到的都放進來，一張卡排得下
-  out.push(prizeCard('特獎', '200萬', draw.spcPrizes, '8 碼全同 · 末 3 碼不算'))
-  out.push(...firstPrizeCards(draw))
+  out.push(ladderCard())
   out.push(infoCard(draw))
   return out
 }
@@ -364,8 +342,9 @@ function hintText(): string {
 
 /**
  * 卡片是「標題 / 主體 / 註腳」三段，行數有剩時 `spread` 卡會把空行插在段與段之間，
- * 讓主體那一行剛好落在畫面垂直正中（y≈138-165，576×288 的中線是 144）——
- * 末 3 碼速查卡靠的就是這個落點，眼睛從發票抬起來就對到號碼，不用先找。
+ * 讓主體落在畫面垂直正中（576×288 的中線是 144）——眼睛從發票抬起來就對到號碼，不用先找。
+ *
+ * `table` 卡的主體整塊共用一個縮排；其餘卡片逐行置中。
  */
 function renderBody() {
   const card = cards[cardIndex]
@@ -373,7 +352,8 @@ function renderBody() {
   const head = card.head ? [center(card.head)] : []
   const foot = card.foot ? [center(clampLines(card.foot, 1))] : []
   const budget = BODY_LINES - head.length - foot.length
-  const mid = card.lines.slice(0, Math.max(1, budget)).map(l => center(clampLines(l, 1)))
+  const body = card.lines.slice(0, Math.max(1, budget)).map(l => clampLines(l, 1))
+  const mid = card.table ? centerBlock(body) : body.map(l => center(l))
   const lines = [...head, ...mid, ...foot]
   if (card.spread) {
     let spare = BODY_LINES - lines.length

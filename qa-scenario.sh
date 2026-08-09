@@ -85,33 +85,30 @@ EOF
 el<HTMLButtonElement>('prev').click()
 EOF
     ;;
-  fmt)      # UIUX：8 位數號碼各種分組方案，同屏渲染做視覺比較
+  fmt)      # ⭐ UIUX 核心驗證①：末 3 碼要隔幾格空白（Howard 說「一個空格」，這裡驗它夠不夠看）
     restore
     cat >> src/main.ts <<'EOF'
 
-// [QA-TEMP] 號碼分組方案比較
-cards = [{ head: '', foot: '', lines: [
-  '38548029', '3854   8029', '38548   029',
-  '3 8 5 4 8 0 2 9', '3 8 5 4 8   0 2 9', '385 480 29',
+// [QA-TEMP] 末 3 碼分隔格數比較（樣本 24121106）
+cards = [{ head: '', foot: '', table: true, lines: [
+  '24121106',        // ⓪ 不隔：官網以外所有產品的做法
+  '24121 106',       // ① 1 格 5px  ← v0.3.0 採用
+  '24121  106',      // ② 2 格 10px
+  '24121   106',     // ③ 3 格 15px
+  '2412   1106',     // ④ v0.2.0 的 4+4
+  '2 4 1 2 1  1 0 6', // ⑤ 每位加空白
 ] }]
 cardIndex = 0
 renderBody()
 EOF
     ;;
-  tails)    # ⭐ UIUX 核心驗證：末 3 碼集合的六種排法，同屏比較「一眼分不分得開」
+  gaps)     # ⭐ UIUX 核心驗證②：三組並排時號碼「之間」要留多寬才不會看成一串
     restore
     cat >> src/main.ts <<'EOF'
 
-// [QA-TEMP] 末 3 碼分隔方案比較（106 / 333 / 937）
-const T = ['106', '333', '937']
-cards = [{ head: '', foot: '', lines: [
-  T.map(n => n.split('').join(' ')).join(' '.repeat(8)),   // ① v0.1.0：每位加空白 + 8 格
-  T.join(' '.repeat(4)),                                   // ② 緊排 + 4 格（20px）
-  T.join(' '.repeat(8)),                                   // ③ 緊排 + 8 格（40px）
-  T.join(' '.repeat(12)),                                  // ④ 緊排 + 12 格（60px）
-  T.join('   ·   '),                                       // ⑤ 緊排 + 中點分隔
-  T.map(n => n.split('').join(' ')).join(' '.repeat(4)),   // ⑥ 每位加空白 + 4 格
-] }]
+// [QA-TEMP] 號碼之間欄距比較（20/25/30/40/50px，內部固定 1 格 5px）
+const N = ['24121 106', '28589 937', '83663 333']
+cards = [{ head: '', foot: '', table: true, lines: [4, 5, 6, 8, 10].map(g => N.join(' '.repeat(g))) }]
 cardIndex = 0
 renderBody()
 EOF
@@ -130,6 +127,6 @@ EOF
 el<HTMLButtonElement>('clear').click()
 EOF
     ;;
-  *) echo "usage: $0 {hits|nohit|addsixth|oldterm|pending|offline|seed|nodata|save|prevterm|fmt|tails|many|toomany|clearlist|restore|verify}"; exit 1 ;;
+  *) echo "usage: $0 {hits|nohit|addsixth|oldterm|pending|offline|seed|nodata|save|prevterm|fmt|gaps|many|toomany|clearlist|restore|verify}"; exit 1 ;;
 esac
 echo "scenario: $1"
