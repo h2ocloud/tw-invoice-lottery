@@ -15,18 +15,23 @@ export interface Tier {
   amount: number
   /** 給人看的獎金，例如 `1,000萬` */
   amountText: string
+  /**
+   * true＝必須 **8 碼全同**才中，末 3 碼單獨相同不算（特別獎、特獎）。
+   * 這個旗標同時決定號碼怎麼排版——見 `formatNumber8`，末 3 碼的空白是有語意的。
+   */
+  exact: boolean
 }
 
 const TIERS = {
-  super: { name: '特別獎', amount: 10_000_000, amountText: '1,000萬' },
-  spc: { name: '特獎', amount: 2_000_000, amountText: '200萬' },
-  first: { name: '頭獎', amount: 200_000, amountText: '20萬' },
-  second: { name: '二獎', amount: 40_000, amountText: '4萬' },
-  third: { name: '三獎', amount: 10_000, amountText: '1萬' },
-  fourth: { name: '四獎', amount: 4_000, amountText: '4千' },
-  fifth: { name: '五獎', amount: 1_000, amountText: '1千' },
-  sixth: { name: '六獎', amount: 200, amountText: '200元' },
-  addSixth: { name: '增開六獎', amount: 200, amountText: '200元' },
+  super: { name: '特別獎', amount: 10_000_000, amountText: '1,000萬', exact: true },
+  spc: { name: '特獎', amount: 2_000_000, amountText: '200萬', exact: true },
+  first: { name: '頭獎', amount: 200_000, amountText: '20萬', exact: false },
+  second: { name: '二獎', amount: 40_000, amountText: '4萬', exact: false },
+  third: { name: '三獎', amount: 10_000, amountText: '1萬', exact: false },
+  fourth: { name: '四獎', amount: 4_000, amountText: '4千', exact: false },
+  fifth: { name: '五獎', amount: 1_000, amountText: '1千', exact: false },
+  sixth: { name: '六獎', amount: 200, amountText: '200元', exact: false },
+  addSixth: { name: '增開六獎', amount: 200, amountText: '200元', exact: false },
 } as const satisfies Record<string, Tier>
 
 /** 二~六獎：比對末 N 碼，由高到低排好，第一個中的就是最高獎。 */
@@ -91,35 +96,44 @@ export function parseInvoiceList(text: string): string[] {
 
 // ---------- 號碼排版 ----------
 
+export const TAIL_SPACE = ' '
+
 /**
- * 8 碼中獎號碼的顯示格式：**5 碼 + 1 格空白 + 末 3 碼**（`24121 106`）。
+ * 8 碼中獎號碼的顯示格式。**空白是有語意的標記，不是排版風格。**
  *
- * 這個切點是 v0.3.0 推翻 v0.1.0/v0.2.0 的地方，理由值得寫清楚（完整脈絡見 docs/UIUX.md §3）：
+ * ```
+ * tailMatters = true    24121 106     末 3 碼可以單獨比對（頭獎：末 3 碼相同就中 200 元）
+ * tailMatters = false   38548029      必須 8 碼全同（特別獎、特獎）
+ * ```
  *
- * v0.1.0 選 4+4，並在 UIUX.md §4.2 明確**否決**了 5|3，寫的理由是
- * 「5|3 的切點暗示『末 3 碼有意義』——對特別獎／特獎是錯的」。
- * 那句話單看沒錯，但它把「防止一種誤解」排在「支援真正的動作」前面，順序反了：
- * 真實對獎是拿著紙本發票**從後往前比**——先看末 3 碼對不對，對了再往前比。
- * 財政部官網也是這樣呈現的（把末三碼標成紅色）。所以末 3 碼在**每一個**獎項上都有意義，
- * 差別只在「末 3 碼中了之後還要不要往前比」：
- *   頭獎 → 末 3 碼相同就中 200 元
- *   特別獎／特獎 → 末 3 碼相同不算，得 8 碼全同
- * 這個差別是**規則**，該用一句註腳講（卡片註腳「8 碼全同 · 末 3 碼不算」），
- * 不該用「拒絕分段」來暗示——拒絕分段的代價是每個人每次對獎都要自己數位數。
+ * ### 為什麼不統一（v0.4.0 修正 v0.3.0）
  *
- * 為什麼是 1 格空白（5px）而不是 v0.2.0 的 3 格（15px）：Howard 的原話是「隔一個空格」。
- * 量測後也支持：`38548029` 94px → `38548 029` 100px，只多 6px，
- * 但 5px 的空隙已經是字元間距的數倍（數字之間幾乎沒有間隙），一眼就看得到分界；
- * 空隙再拉大就會開始像「兩個獨立的數字」，反而破壞「這是一組 8 碼」的整體感。
- * 號碼**之間**的分隔改由排版的 30px 欄距負責（`layout.ts` `GRID_GAP`），6 倍差距，兩層分得很開。
+ * v0.3.0 把**所有** 8 碼號碼都排成 `xxxxx xxx`，理由是「眼睛只需要學一種形狀」。
+ * Howard 一眼看出這是錯的：
  *
- * 實機上要是覺得 1 格不夠明顯，`TAIL_SPACE` 多加一格就好（截圖比較見 docs/UIUX.md §4.2）：
- * 模擬器量到 1 格＝墨跡間隔 8px、數字之間 3px（2.7 倍），2 格＝13px（4.3 倍）。
+ * > 「一千萬跟兩百萬又不能對末三碼，你那個不用空出來啦。頭獎的部分才要列在一起。」
+ *
+ * 那個空白在使用者眼裡的意思是「**這三碼可以單獨拿去比**」——因為對頭獎來說它真的可以
+ * （末 3 碼相同＝六獎 200 元）。但特別獎與特獎必須 8 碼全同，末 3 碼相同一毛錢都沒有。
+ * 在它們身上加空白，等於用版面暗示一種**不存在的比對方式**。
+ * 「所有號碼排版一致」聽起來像原則，其實是把一個**有意義的區別**抹掉——
+ * 一致性在這裡是錯的，因為這兩種號碼本來就不是同一種東西。
+ *
+ * 這也剛好補上 v0.3.0 自己承認的風險（UIUX.md §3.6）：當時只用註腳
+ * 「特別獎·特獎 8 碼全同 · 末 3 碼不算」去對抗版面給出的錯誤暗示，
+ * 是用文字去抵銷版面。v0.4.0 讓版面直接說對的話，註腳退回它該有的角色——印證，不是滅火。
+ *
+ * ### 為什麼是 1 格空白
+ *
+ * Howard 的原話是「隔一個空格」，量測也支持：`24121106` 94px → `24121 106` 100px，
+ * 只多 6px，但墨跡間隔從 3px（數字之間）跳到 8px，2.7 倍，一眼就看得到分界；
+ * 再拉大就會開始像「兩個獨立的數字」，破壞「這是一組 8 碼」的整體感。
+ * 號碼**之間**的分隔由排版的 30px 欄距負責（`layout.ts` `GRID_GAP`），差 6 倍，兩層分得很開。
+ * 實機上覺得不夠明顯的話，`TAIL_SPACE` 多加一格即可，欄寬是量出來的會自動重算。
  *
  * 非 8 碼（增開六獎的 3 碼）原樣回傳——它本來就只有 3 碼，沒有末 3 碼可以隔。
  */
-export const TAIL_SPACE = ' '
-
-export function formatNumber8(n: string): string {
-  return /^\d{8}$/.test(n) ? n.slice(0, 5) + TAIL_SPACE + n.slice(5) : n
+export function formatNumber8(n: string, tailMatters: boolean): string {
+  if (!/^\d{8}$/.test(n)) return n
+  return tailMatters ? n.slice(0, 5) + TAIL_SPACE + n.slice(5) : n
 }

@@ -39,17 +39,26 @@ interface Block {
   name: string
   amount: string
   items: string[]
+  /**
+   * true＝必須 8 碼全同（特別獎、特獎），末 3 碼**不**隔開；
+   * false＝末 3 碼可以單獨比對（頭獎），排成 `24121 106`。
+   * 決定的是排版語意，不只是樣式——見 `prize.ts formatNumber8`。
+   */
+  exact: boolean
 }
 
 function blocksOf(d: Draw): Block[] {
   return [
-    { name: '特別獎', amount: '1000萬', items: [d.superPrize] },
-    { name: '特獎', amount: '200萬', items: d.spcPrizes },
-    { name: '頭獎', amount: '20萬', items: d.firstPrizes },
+    { name: '特別獎', amount: '1000萬', items: [d.superPrize], exact: true },
+    { name: '特獎', amount: '200萬', items: d.spcPrizes, exact: true },
+    { name: '頭獎', amount: '20萬', items: d.firstPrizes, exact: false },
     // 增開六獎本來就只有 3 碼，照原樣排進同一張表（民國 111 年起各期都沒有）
-    { name: '增開六獎', amount: '200元', items: d.addSixth },
+    { name: '增開六獎', amount: '200元', items: d.addSixth, exact: false },
   ].filter(b => b.items.length > 0)
 }
+
+/** 一個獎項的號碼在畫面上長什麼樣（`exact` 的獎項不隔末 3 碼）。 */
+const shown = (b: Block): string[] => b.items.map(n => formatNumber8(n, !b.exact))
 
 export interface TableRow {
   /** 排好欄位、可以直接送上眼鏡的一整列（未置中） */
@@ -90,14 +99,13 @@ function chunk<T>(list: T[], size: number): T[][] {
 function cells(blocks: Block[], perLine: number, nameW: number): Cell[] {
   const out: Cell[] = []
   for (const b of blocks) {
-    const parts = chunk(b.items, perLine)
-    const exact = b.name === '特別獎' || b.name === '特獎'
+    const parts = chunk(shown(b), perLine)
     let seen = 0
     parts.forEach((part, i) => {
       const from = seen + 1
       seen += part.length
       const col = i === 0 ? b.amount : `${from === seen ? from : `${from}-${seen}`}/${b.items.length}`
-      out.push({ label: padTo(b.name, nameW) + col, items: part.map(formatNumber8), exact })
+      out.push({ label: padTo(b.name, nameW) + col, items: part, exact: b.exact })
     })
   }
   return out
@@ -107,13 +115,16 @@ function cells(blocks: Block[], perLine: number, nameW: number): Cell[] {
  * ⭐ 完整號碼表：長得像財政部官網那張對獎表，多組號碼並排。
  *
  * ```
- * 特別獎  1000萬   38548 029
- * 特獎    200萬    10138 845
- * 頭獎    20萬     24121 106    28589 937    83663 333
+ * 特別獎  1000萬   38548029                                   ← 8 碼全同才中，不隔
+ * 特獎    200萬    10138845
+ * 頭獎    20萬     24121 106    28589 937    83663 333         ← 末 3 碼可單獨比對，隔一格
  * ```
  *
  * 一行排幾組是**算出來的**不是寫死的：先量出最寬的號碼與最寬的獎項標籤，
- * 再看可用寬度塞得下幾格。標籤帶了範圍（`頭獎 20萬 1-3/10`）會變寬、變寬又可能讓每列少一組、
+ * 再看可用寬度塞得下幾格。號碼寬度要用**排版後**的字串量（隔了空白的比沒隔的寬 6px），
+ * 所以 v0.4.0 讓特別獎／特獎不隔之後，欄寬會自己重算，不需要另外調常數。
+ *
+ * 標籤帶了範圍（`頭獎 20萬 1-3/10`）會變寬、變寬又可能讓每列少一組、
  * 少一組又會讓更多獎項需要標範圍——所以往下收斂到不動點為止（單調遞減，必收斂）。
  * 寫死 3 組的話，哪天標籤變長就會靜靜地溢出容器（角落長出 LVGL 捲軸）。
  */
@@ -122,7 +133,8 @@ export function numberTable(d: Draw, innerW: number): TableRow[] {
   if (!blocks.length) return []
 
   const nameW = Math.max(...blocks.map(b => getTextWidth(b.name))) + NAME_GAP
-  const cellW = Math.max(...blocks.flatMap(b => b.items.map(n => getTextWidth(formatNumber8(n))))) + GRID_GAP
+  // 欄距是全表共用的，所以用「排版後最寬的那個號碼」定節距，上下列才對得成欄
+  const cellW = Math.max(...blocks.flatMap(b => shown(b).map(getTextWidth))) + GRID_GAP
   const labelW = (perLine: number) =>
     Math.max(...cells(blocks, perLine, nameW).map(c => getTextWidth(c.label))) + LABEL_GAP
 

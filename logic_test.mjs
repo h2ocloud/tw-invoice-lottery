@@ -136,11 +136,19 @@ eq('7 碼與 9 碼都丟掉', P.parseInvoiceList('1234567 123456789'), [])
 eq('空字串', P.parseInvoiceList(''), [])
 eq('checkAll 只回中獎的', P.checkAll(['38548029', '00000000', '99999106'], draw).map(h => h.tier.name), ['特別獎', '六獎'])
 
-console.log('\n=== 號碼排版（v0.3.0：5 碼 + 1 格空白 + 末 3 碼）===')
-eq('formatNumber8 5+3', P.formatNumber8('38548029'), '38548 029')
-eq('formatNumber8 頭獎', P.formatNumber8('24121106'), '24121 106')
-eq('formatNumber8 非 8 碼原樣（增開六獎的 3 碼）', P.formatNumber8('187'), '187')
-eq('formatNumber8 非數字原樣', P.formatNumber8('AB123456'), 'AB123456')
+console.log('\n=== 號碼排版（v0.4.0：空白＝「末 3 碼可以單獨比對」的語意標記）===')
+eq('末 3 碼算數 → 隔一格（頭獎）', P.formatNumber8('24121106', true), '24121 106')
+eq('末 3 碼不算 → 連續 8 碼（特別獎/特獎）', P.formatNumber8('38548029', false), '38548029')
+eq('formatNumber8 非 8 碼原樣（增開六獎的 3 碼）', P.formatNumber8('187', true), '187')
+eq('formatNumber8 非數字原樣', P.formatNumber8('AB123456', true), 'AB123456')
+// 獎項自己帶著「要不要 8 碼全同」，排版與對獎規則同一個來源，不會各自漂移
+eq('必須 8 碼全同的獎項只有特別獎與特獎',
+  ['特別獎', '特獎', '頭獎', '二獎', '三獎', '四獎', '五獎', '六獎', '增開六獎']
+    .map(n => [n, P.checkAll(['38548029', '10138845', '24121106', '94121106', '99121106',
+      '99921106', '99991106', '99999106'], { ...draw, addSixth: ['187'] })
+      .find(h => h.tier.name === n)?.tier.exact])
+    .filter(([, e]) => e === true).map(([n]) => n),
+  ['特別獎', '特獎'])
 
 console.log('\n=== 版面寬度（眼鏡實際字型量測，可用寬 560px、行高 27px）===')
 const { getTextWidth, measureTextWrap } = await import('@evenrealities/pretext')
@@ -154,6 +162,11 @@ const rows = table(draw)
 eq('11505 號碼表 3 列（特別獎/特獎/頭獎）', rows.length, 3)
 eq('頭獎 3 組並排在同一列', rows[2].items, ['24121 106', '28589 937', '83663 333'])
 eq('特別獎那列標記為「要 8 碼全同」', [rows[0].exact, rows[1].exact, rows[2].exact], [true, true, false])
+// ⭐ v0.4.0 的核心：空白只出現在「末 3 碼真的能對」的獎項上
+eq('特別獎不隔末 3 碼（末 3 碼對它沒有意義）', rows[0].items, ['38548029'])
+eq('特獎不隔末 3 碼', rows[1].items, ['10138845'])
+eq('隔不隔跟 exact 旗標完全一致', rows.map(r => [r.exact, r.items.some(s => s.includes(' '))]),
+  [[true, false], [true, false], [false, true]])
 for (const r of rows) eq(`號碼表一列放得下(${String(getTextWidth(r.text)).padStart(3)}px) ${r.text.trimEnd()}`, measureTextWrap(r.text, INNER).lineCount, 1)
 
 // ⭐ 靜默截斷是這支 app 最嚴重的失效：法規上限的資料丟進去，印出來的號碼必須一個不少
@@ -188,7 +201,7 @@ for (const s of [
   // 末碼對獎卡
   '末碼對獎   比頭獎號碼', '同時中多個獎只能領最高的一個',
   // 我的發票
-  '中了 2 張', '24121 106   六獎 200元', '合計 400 元',
+  '中了 2 張', '24121 106   六獎 200元', '38548029   特別獎 1,000萬', '合計 400 元',
   '我的發票   12 張', '這期都沒中', '已比對 115年 5-6月', '…還有 7 張',
   // 資料卡
   '115年 5-6月   資料', '開獎 115/7/25', '兌領 115/8/6 - 115/11/5', '兌領 115/8/6 - 115/11/5（推算）',

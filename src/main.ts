@@ -35,12 +35,16 @@ import { dateTimeText } from './status'
  * G2 沒有相機，本來就掃不了條碼——這支 app 從頭到尾就是「把號碼放在你看得到的地方」，
  * 不是缺了掃描功能的對獎 app。
  *
- * v0.3.0 **推翻 v0.2.0 的主張**（完整檢討寫在 docs/UIUX.md §3）：
- *   v0.2.0 把「末 3 碼速查表」當第一屏，理由是六獎中獎組數最多。
- *   實機用下來是錯的——使用者要的是**邊看邊對完整號碼**，不是先查一份衍生出來的末碼集合。
- *   v0.3.0 的第一屏＝**完整號碼表**，長得像財政部官網那張對獎表：
- *     特別獎 / 特獎 / 頭獎（多組並排）各一列，每個號碼都是 `24121 106`（末 3 碼前一格空白）。
- *   空白就是「從後往前比」的視覺分界（官網用紅色標末三碼，G2 只有單色綠，只能用空白）。
+ * 第一屏＝**完整號碼表**，長得像財政部官網那張對獎表（v0.3.0 推翻了 v0.2.0 的末 3 碼速查表）：
+ *
+ *   特別獎  1000萬   38548029                                 ← 8 碼全同才中，不隔
+ *   特獎    200萬    10138845
+ *   頭獎    20萬     24121 106    28589 937    83663 333       ← 末 3 碼可單獨比對，隔一格
+ *
+ * v0.4.0 的修正：**末 3 碼那格空白是語意標記，不是排版風格。**
+ * 它只出現在「末 3 碼真的可以單獨拿去比」的獎項上（頭獎末 3 碼相同＝六獎 200 元）。
+ * 特別獎與特獎必須 8 碼全同，加空白等於用版面暗示一種不存在的比對方式。
+ * v0.3.0 為了「一致」全部隔開，是把一個有意義的區別抹掉——完整理由見 docs/UIUX.md §3.4。
  *
  * 眼鏡端：tap 換下一張卡、上滑看上一期、下滑回最新一期、double-tap 離開。
  *         全手動不自動輪播——對獎的節奏由手上那疊發票決定，不該由計時器決定。
@@ -228,9 +232,10 @@ function numberTableCards(d: Draw): Card[] {
   return chunk(numberTable(d, INNER_W), ROWS_PER_CARD).map(page => ({
     head: '',
     lines: page.map(r => r.text),
-    // 「特別獎末 3 碼也算中」是市面上最普遍的誤解，而這一版把末 3 碼隔開來排，
-    // 等於在畫面上暗示末 3 碼有意義——所以有印到這兩個獎的那一頁一定要把規則講明白。
-    // 只有頭獎的續頁講的則是另一件事：那裡末 3 碼真的算。
+    // 「特別獎末 3 碼也算中」是市面上最普遍的誤解。v0.4.0 起版面自己就講對了
+    // （這兩個獎的號碼不隔末 3 碼），註腳的角色從「滅火」變成「印證」——
+    // 讀者看到 38548029 沒有空白、註腳說要 8 碼全同，兩邊互相確認。
+    // 只有頭獎的續頁講的是另一件事：那裡末 3 碼真的算。
     foot: page.some(r => r.exact) ? '特別獎·特獎 8 碼全同 · 末 3 碼不算' : '頭獎末 3 碼相同即中 200 元',
     spread: true,
     table: true,
@@ -258,7 +263,9 @@ function myInvoiceCard(d: Draw): Card {
   }
   const total = hits.reduce((s, h) => s + h.tier.amount, 0)
   // 6 行配額：標題 1 + 註腳 1，中獎清單最多 4 行，超過就收成一行提示
-  const shown = hits.slice(0, 4).map(h => `${formatNumber8(h.invoice)}   ${h.tier.name} ${h.tier.amountText}`)
+  // 號碼排版跟著中的那個獎走：中特別獎／特獎的印連續 8 碼，跟號碼表上那一列長得一模一樣。
+  // 同一串數字在同一支 app 裡出現兩種形狀，等於自己拆自己的招牌（v0.4.0）。
+  const shown = hits.slice(0, 4).map(h => `${formatNumber8(h.invoice, !h.tier.exact)}   ${h.tier.name} ${h.tier.amountText}`)
   if (hits.length > 4) shown[3] = `…還有 ${hits.length - 3} 張`
   return {
     head: `中了 ${hits.length} 張`,
@@ -609,7 +616,8 @@ function renderHits() {
   const byNumber = new Map(hits.map(h => [h.invoice, h]))
   hitsEl.innerHTML = invoices.map(n => {
     const h = byNumber.get(n)
-    return `<li><span class="num">${formatNumber8(n)}</span>` +
+    // 沒中的號碼一律隔開末 3 碼：那是使用者下一步會去比的地方（頭獎末 3 碼＝200 元）
+    return `<li><span class="num">${formatNumber8(n, !h?.tier.exact)}</span>` +
       `<span class="${h ? 'win' : 'dim'}">${h ? `${h.tier.name} ${h.tier.amountText}` : '—'}</span></li>`
   }).join('')
 }

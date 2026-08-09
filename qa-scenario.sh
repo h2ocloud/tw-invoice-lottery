@@ -10,8 +10,10 @@ restore() {
   if grep -rq "QA-TEMP" src 2>/dev/null; then echo "!! src 仍有 QA-TEMP 殘留" >&2; exit 1; fi
 }
 
-# 情境注入前先擋下未提交的正常改動，免得 restore 把還沒存檔的工作洗掉
-if [ "$1" != "restore" ] && ! git diff --quiet -- src/ 2>/dev/null; then
+# 情境注入前先擋下未提交的正常改動，免得 restore 把還沒存檔的工作洗掉。
+# restore 與 verify 例外：restore 本來就是要還原，verify 只讀不寫——
+# 而且 verify 正是「commit 前該跑的那一個」，被這道關卡擋住等於逼人跳過檢查（v0.4.0 修）。
+if [ "$1" != "restore" ] && [ "$1" != "verify" ] && ! git diff --quiet -- src/ 2>/dev/null; then
   if grep -rq "QA-TEMP" src 2>/dev/null || [ -n "$QA_FORCE" ]; then
     : # 只是上一個情境的殘留，蓋掉沒關係
   else
