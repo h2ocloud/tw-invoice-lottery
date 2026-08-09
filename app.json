@@ -2,11 +2,20 @@
   "package_id": "com.howard.invoicedraw",
   "edition": "202601",
   "name": "TW Invoice Lottery",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "min_app_version": "2.0.0",
   "min_sdk_version": "0.0.12",
   "entrypoint": "index.html",
-  "permissions": [],
+  "permissions": [
+    {
+      "name": "network",
+      "desc": "Downloads the official Uniform Invoice winning numbers published by Taiwan's Ministry of Finance, fetched through a public text-extraction relay. The invoice numbers you type are matched on your device and are never uploaded.",
+      "whitelist": [
+        "https://r.jina.ai",
+        "https://www.etax.nat.gov.tw"
+      ]
+    }
+  ],
   "supported_languages": [
     "zh",
     "en"
