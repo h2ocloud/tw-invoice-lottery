@@ -32,7 +32,7 @@ import { dateTimeText } from './status'
 import { t, setLang, resolveLang, langFromQuery, type LangPref } from './i18n'
 
 /**
- * EvenInvoice — 對統一發票中獎號碼。
+ * TW Invoice Lottery — 對統一發票中獎號碼。
  *
  * 使用情境：眼睛盯在紙本發票上、兩手在翻，中獎號碼掛在視野裡。
  * G2 沒有相機，本來就掃不了條碼——這支 app 從頭到尾就是「把號碼放在你看得到的地方」，
@@ -585,7 +585,7 @@ let refreshBtn!: HTMLButtonElement
 function mountApp() {
   app.innerHTML = `
   <main class="term">
-    <div class="row"><span class="brand">EVENINVOICE</span><span id="src" class="dim"></span></div>
+    <div class="row"><span class="brand">TW INVOICE LOTTERY</span><span id="src" class="dim"></span></div>
 
     <pre id="mirror" class="mirror"></pre>
     <div id="status" class="status"></div>

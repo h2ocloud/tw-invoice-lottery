@@ -1,4 +1,4 @@
-# EvenInvoice
+# TW Invoice Lottery
 
 對統一發票中獎號碼的 Even Realities G2 眼鏡 app。
 
