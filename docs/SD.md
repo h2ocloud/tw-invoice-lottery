@@ -24,7 +24,9 @@ EvenInvoice / Even Realities G2 · v0.4.0 · 2026-08-09
 │   src/lottery.ts       src/prize.ts      src/layout.ts    src/status.ts   │
 │   期別推算 / 兌領期      對獎規則           ⭐號碼表排版      時間字串       │
 │   抓取 / 解析 / 多期快取  號碼 5+3 格式      欄寬/並排/分列                  │
-│      │                                                                   │
+│      │                    └──────────┬─────────┘                          │
+│      │                               ▼                                   │
+│      │                        src/i18n.ts  ⭐zh/en 字串表 + t()            │
 │      └─ src/seed.ts  內建快照（真實資料）                                   │
 │                                                                          │
 └──────────────────┬────────────────────────────────┬──────────────────────┘
@@ -47,8 +49,14 @@ EvenInvoice / Even Realities G2 · v0.4.0 · 2026-08-09
 | `layout.ts` | **⭐ 號碼表排版**：獎項欄寬、一列排幾組、分列與範圍標記 | 不知道獎項規則，只知道「名稱／獎金／號碼」三欄 |
 | `seed.ts` | 內建真實快照 | 純資料 |
 | `status.ts` | 時間字串（v0.2.0 移除天氣，見 UIUX.md §2） | — |
+| `i18n.ts` | **⭐ zh/en 字串表、`t()` 佔位符、語言偵測與偏好解析**（v0.5.0） | 不碰 KV（偏好的讀寫在 `lottery.ts`，那裡才有 KV helper）、不碰畫面 |
 
-`prize.ts` / `lottery.ts` / `layout.ts` 都不碰 DOM／SDK，所以 `logic_test.mjs` 可以在 node 直接測。
+`prize.ts` / `lottery.ts` / `layout.ts` / `i18n.ts` 都不碰 DOM／SDK，所以 `logic_test.mjs` 可以在 node 直接測。
+
+> `i18n.ts` **零相依**是刻意的。`lottery.ts` 要 `t()` 取期別格式，`i18n.ts` 又要存偏好——
+> 讓 `i18n.ts` 去 import KV helper 就會成環。所以偏好的讀寫留在 `lottery.ts`（KV helper 的所在地），
+> `i18n.ts` 只提供 `setLang()` / `detectLang()` / `resolveLang()`，由 `main.ts` 串起來。
+> 同理 `detectLang()` 碰 `navigator` 只發生在函式裡，不在模組載入時——否則 node 測試會炸。
 
 > `layout.ts` 是 v0.3.0 抽出來的。這一版唯一「算得出對錯」的東西就是版面
 > （會不會溢出 560px、會不會漏印號碼），埋在 `main.ts` 裡就只能靠肉眼看截圖。

@@ -121,6 +121,15 @@ EOF
   toomany)  # 超出法規上限的假資料（20 組頭獎 → 20 個末 3 碼），純粹驗證分頁不會靜默截斷
     restore
     perl -0pi -e "s/^  const out: Card\[\] = \[\]\$/  draw.firstPrizes = Array.from({length: 20}, (_, i) => String(11110000 + i * 111)) \/\/ QA-TEMP\n  const out: Card[] = []/m" src/main.ts ;;
+  lang)     # 手機那頁的語言切換：自動化 API 只送得了眼鏡手勢，所以直接按按鈕。
+            # ⚠️ 這個情境**不要**帶 ?lang= 開模擬器——query 會蓋掉切換結果，就驗不到接線了。
+    restore
+    cat >> src/main.ts <<'EOF'
+
+// [QA-TEMP] 驗證手機頁「English」語言鈕接線（存偏好 → 重掛手機頁 → 重畫眼鏡）
+el<HTMLButtonElement>('lang-en').click()
+EOF
+    ;;
   clearlist) # 清掉模擬器裡存的發票清單，回到「沒存過號碼」的乾淨起始狀態
     restore
     cat >> src/main.ts <<'EOF'
@@ -129,6 +138,6 @@ EOF
 el<HTMLButtonElement>('clear').click()
 EOF
     ;;
-  *) echo "usage: $0 {hits|nohit|addsixth|oldterm|pending|offline|seed|nodata|save|prevterm|fmt|gaps|many|toomany|clearlist|restore|verify}"; exit 1 ;;
+  *) echo "usage: $0 {hits|nohit|addsixth|oldterm|pending|offline|seed|nodata|save|prevterm|lang|fmt|gaps|many|toomany|clearlist|restore|verify}"; exit 1 ;;
 esac
 echo "scenario: $1"

@@ -1,6 +1,6 @@
 # QA — 測試報告
 
-EvenInvoice / Even Realities G2 · v0.4.0 · 2026-08-09
+EvenInvoice / Even Realities G2 · v0.5.0 · 2026-08-09
 
 ---
 
@@ -12,7 +12,7 @@ EvenInvoice / Even Realities G2 · v0.4.0 · 2026-08-09
 | dev server | Vite 5.4.21，`http://localhost:5175` |
 | 模擬器 | `@evenrealities/evenhub-simulator` 0.7.x，`--automation-port 9802` |
 | 型別檢查 | `npx tsc --noEmit` — **0 error** |
-| 邏輯測試 | `node logic_test.mjs` — **141 passed, 0 failed** |
+| 邏輯測試 | `node logic_test.mjs` — **229 passed, 0 failed**（v0.5.0 加了 88 條英文版斷言）|
 | 資料源 | 真實線上資料（r.jina.ai → etax.nat.gov.tw），非 mock |
 | 截圖量測 | `PIL`（Pillow 12.2）逐列掃描墨跡，量欄位起點與整列寬度 |
 
@@ -26,7 +26,7 @@ EvenInvoice / Even Realities G2 · v0.4.0 · 2026-08-09
 npx tsc --noEmit          # 型別
 node logic_test.mjs       # 邏輯自測（含真實 fixture 解析 + 號碼表寬度／不漏號斷言）
 npx vite --port 5175      # dev server
-./qa-restart.sh           # 起模擬器（每次都整個重開，見 §6 已知限制）
+./qa-restart.sh [zh|en]   # 起模擬器（每次都整個重開，見 §6 已知限制）；語言走 ?lang= query
 ./shoot.sh <檔名> [手勢…] # 送手勢 + 截圖到 shots/
 ./qa-scenario.sh <情境>   # 注入測試情境（跑完務必 ./qa-scenario.sh restore）
 ./qa-scenario.sh verify   # ⚠️ commit 前一定要跑，見 §5 D-13
@@ -34,7 +34,7 @@ npx vite --port 5175      # dev server
 
 ---
 
-## 2. 邏輯測試（`logic_test.mjs`，141 assertions 全過）
+## 2. 邏輯測試（`logic_test.mjs`，229 assertions 全過）
 
 `lottery.ts` / `prize.ts` / `layout.ts` 都不碰 DOM 與 SDK，所以能在 node 直接測。
 
@@ -54,6 +54,26 @@ npx vite --port 5175      # dev server
 | **⭐ 號碼格式的語意** | **5** | 末 3 碼算數→隔一格、不算→連續 8 碼、3 碼原樣、非數字原樣、**「必須 8 碼全同的獎項只有特別獎與特獎」** |
 | **⭐ 號碼表排版** | **25** | 見下 |
 | 版面寬度 | 44 | 每一句實際會上眼鏡的字串，斷言 `measureTextWrap(s, 560).lineCount === 1`；含頂列三段合計寬度 |
+| **⭐ 英文版（v0.5.0）** | **88** | 見 §2.1 |
+
+### 2.1 英文版怎麼測（v0.5.0）
+
+換語言真正的風險不是翻錯字，是**版面爆掉**。`Special Prize` 109px、`特別獎` 60px，
+同一句話英文常常長 1.5~2 倍，而字級不可調、行高固定 27px、一行只有 560px。
+所以英文段做的事跟中文段一樣：每一句都量、號碼表重新算欄位。
+
+| 斷言 | 為什麼 |
+|---|---|
+| 每個 key 都有英文 | 漏翻會**靜默 fallback 成中文**，一半中文一半英文比全中文更糟 |
+| **每個上眼鏡的 key 都被量過** | 這條會**列舉 `i18n.KEYS`**，任何新增的 key 若沒被歸類（量寬度／手機頁／片語）就直接失敗。靠人記得去量，遲早會漏 |
+| 英文號碼表仍然 3 組並排 | 三組並排是這支 app 的主張。英文標籤變寬如果把它壓成 2 組，等於英文版換了個產品 |
+| 英文的法規上限一個號碼都不漏 | 跟中文同一條要求：靜默截斷是這支 app 最嚴重的失效 |
+| 中獎列（號碼 + 獎項 + 獎金）放得下 | 最長的是 `24121 106   Additional Sixth Prize NT$200`（362px） |
+| 期別／日期換西元 | `115年 5-6月` → `2026 May-Jun`、`115/11/5` → `2026/11/5`。民國年照抄不是翻譯 |
+| 切回中文後預設語言不變 | 測試自己不可以污染後面的案例 |
+
+最壞情況一律帶最寬的值進去測（期別用 11 月期的 `2021 Nov-Dec`、日期用 `2021/12/28`），
+不是拿當期資料測完就算。
 
 ### 四條「守著設計決策」的斷言
 
@@ -183,9 +203,29 @@ ok    20 組頭獎（超出法規上限）也一個不漏                  ← 2
 | E-4 | 網路+快取+內建全無 | `nodata` | 單張錯誤卡「讀不到中獎號碼 / 連上網路後再開一次」，頂列不顯示期別 | ✅ | `E-nodata.png` |
 | E-5 | 降級狀態的優先權 | E-1~E-3 | 降級提示蓋掉兌領期限 | ✅ 三張截圖底線都不是兌領期限 | `E-*` |
 
+### 3.7 ⭐ 中英雙語（v0.5.0）
+
+語言用 URL query 指定（`./qa-restart.sh en` → `?lang=en`），因為模擬器一台只載一個網址；
+`?lang=` 只給 QA 用，不寫進偏好設定。截圖全部 **576×288**，直接可當 store 素材。
+
+| # | 案例 | 怎麼跑 | 預期 | 實際 | 截圖 |
+|---|---|---|---|---|---|
+| I-1 | 中文版沒有被改壞（回歸） | `qa-restart.sh zh` | 版面與 v0.4.0 完全一致 | ✅ 四張卡逐張比對，與 `A1`~`A3` 相同 | `i18n/zh-card*.png` |
+| I-2 | 英文主畫面：三組頭獎仍然並排 | `qa-restart.sh en` | 一列排得下三組，不掉成兩組 | ✅ 552px / 560px，標籤欄 `First Prize 200K` | `i18n/en-card1.png` |
+| I-3 | 英文對獎結果 | 同上，第 2 張卡 | 獎項與獎金英文、金額寫全 `NT$` | ✅ `Special Prize NT$10,000,000` | `i18n/en-card2.png` |
+| I-4 | 英文末碼階梯 | 同上，第 3 張卡 | 一列 3 格不爆行 | ✅ 540px（中文 402px，英文多 138px 仍在 560 內） | `i18n/en-card3.png` |
+| I-5 | 英文資料卡 | 同上，第 4 張卡 | 期別與日期走西元 | ✅ `2026 May-Jun` / `Drawn 2026/7/25` | `i18n/en-card4.png` |
+| I-6 | **英文法規上限（最寬的標籤）** | `qa-scenario.sh many` + `qa-restart.sh en` | 標籤欄被 `Additional Sixth Prize`(184px) 撐寬 → 自動降成一列 2 組，**不溢出、不漏號** | ✅ 5 張卡、22 個號碼一個不少 | `i18n/en-many-p1.png`、`p2` |
+| I-7 | 英文降級底線 | `qa-scenario.sh seed` + `en` | `Built-in snapshot - updates when online` 單行 | ✅ 340px | `i18n/en-seed.png` |
+| I-8 | **手機頁語言鈕真的有接線** | `qa-scenario.sh lang`（**不帶** `?lang=`） | 按下 English → 存偏好 → 手機頁重掛 → **眼鏡整個變英文** | ✅ 網址沒有 query，畫面仍變英文＝走的是偏好那條路徑 | `i18n/en-switch.png` |
+| I-9 | 中文版底線／註腳沒被英文污染 | I-1 | `·` 仍印得出來 | ✅ | `i18n/zh-card*.png` |
+
+> 英文版一列 2 組（I-6）是**算出來的結果不是壞掉**：`layout.ts` 量到標籤欄變寬就自動收斂。
+> 民國 111 年起各期都沒有增開六獎，所以正常期別的英文版一律維持三組並排（I-2）。
+
 ---
 
-## 4. 升級路徑（從 v0.2.0 / v0.3.0 升上來）
+## 4. 升級路徑（從 v0.2.0 / v0.3.0 / v0.4.0 升上來）
 
 | # | 檢查 | 結果 |
 |---|---|---|
@@ -193,6 +233,8 @@ ok    20 組頭獎（超出法規上限）也一個不漏                  ← 2
 | U-2 | 跳版規則本身仍然守著 | ✅ `isDraw()` 形狀驗證還在，schema 真的改的時候會擋下舊資料（見 D-7） |
 | U-3 | 發票清單 key 沒動（`invoices.v1`） | ✅ 使用者存的號碼不會因為升級消失 |
 | U-4 | v0.2.0 / v0.3.0 的快取直接可用 | ✅ 讀出來就是新版面，不需要重抓（v0.4.0 只改顯示，不改資料） |
+| U-5 | **v0.5.0 拿掉 `Draw.label` 之後舊快取還能讀** | ✅ 不用跳版：`isDraw()` 只驗它在乎的欄位，舊資料多一個 `label` 欄位會被原樣帶著但沒有人讀。反過來才要跳版（少欄位才會炸，見 D-7） |
+| U-6 | 語言偏好是新的 key（`lang.v1`） | ✅ 沒存過就是 `auto`＝跟隨系統，升級上來的人不會突然變成英文 |
 
 ---
 
@@ -273,7 +315,9 @@ v0.2.0 已修、v0.3.0 沿用的：
 | V-10 | r.jina.ai 長期可用性與速率限制 | 需要長時間觀察 | 一期只抓一次 + 預抓上一期＝一次開 app 最多 2 個請求 |
 | V-11 | etax 公告頁改版 | 無法預測 | fixture 迴歸測試可以在改版後立刻抓出來；解析失敗會走降級而不是顯示錯號碼 |
 | V-12 | 手機頁真實觸控操作 | 自動化 API 只能送眼鏡手勢 | 用程式觸發 `.click()` 驗過所有按鈕的接線（M-3、T-8），沒驗的是觸控目標大小與手感 |
-| V-13 | 多語系（`app.json` 宣告了 en/zh） | 介面只有中文 | 對象是台灣統一發票，英文介面沒有實際需求 |
+| V-13 | ~~多語系~~ | ~~介面只有中文~~ | ✅ **v0.5.0 補實**（§3.7）。`app.json` 從首版就宣告 en/zh，介面卻全中文＝對 store 說謊，送審前必須補 |
+| V-14 | **真機上的 `navigator.language`** | 模擬器回的是 Mac 的語系，不是手機的 | ⚠️ iOS WKWebView 回的是**宿主 app 的偏好在地化**——Even app 本身若沒有繁中在地化，台灣使用者也可能自動判成 `en`。手機頁的手動切換就是為了這個風險存在的，**不是備品** |
+| V-15 | 手機頁英文版的實際觸控外觀 | 自動化 API 只送得了眼鏡手勢，模擬器也沒有手機端截圖 API | 語言鈕的**接線**用 `.click()` 驗過（I-8）；沒驗的是英文按鈕字比中文長之後，`grid3` 三顆按鈕在窄螢幕上會不會擠（`Save & check` / `Refresh` 都比中文短，風險低） |
 
 ---
 
@@ -282,12 +326,13 @@ v0.2.0 已修、v0.3.0 沿用的：
 | 項目 | 狀態 |
 |---|---|
 | `npx tsc --noEmit` | ✅ 0 error |
-| `node logic_test.mjs` | ✅ 141/141 |
+| `node logic_test.mjs` | ✅ 229/229（含 88 條英文版斷言）|
 | `./qa-scenario.sh verify` | ✅ 工作目錄與 HEAD 都無 QA-TEMP 殘留 |
-| `npm run build` | ✅ `dist/index.html` 3.92 kB + `assets/index-*.js` 207.22 kB (gzip 65.00 kB) |
-| `npx evenhub pack app.json dist -o EvenInvoice.ehpk` | ✅ 72,516 bytes |
-| 版本 `app.json` / `package.json` | ✅ 0.4.0 |
-| 歸檔 `~/Documents/EvenApps/builds/EvenInvoice-0.4.0.ehpk` | ✅ |
+| `npm run build` + `evenhub pack` | ✅ 75,148 bytes |
+| 版本 `app.json` / `package.json` | ✅ 0.5.0 |
+| 歸檔 `~/Documents/EvenApps/builds/EvenInvoice-0.5.0.ehpk` | ✅ |
+| store 截圖（zh/en 各 4 張，**全部剛好 576×288**）| ✅ `~/Documents/EvenApps/store/EvenInvoice/` |
 | 沒有憑證/token 進入前端或 .ehpk | ✅ 資料源全公開，`SOURCE_URL` 預設空字串 |
 | 模擬器與 dev server 已關閉 | ✅（只關自己的 5175 / 9802） |
-| **未上傳 hub** | ✅ 依指示由 Howard 統一處理 |
+| 上傳 hub | ✅ v0.5.0 build 已上傳 |
+| **未按 Submit for review** | ✅ 送審是不可逆的對外動作，由 Howard 統一處理 |
