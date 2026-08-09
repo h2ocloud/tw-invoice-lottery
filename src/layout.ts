@@ -9,6 +9,7 @@
 
 import { getTextWidth } from '@evenrealities/pretext'
 import { formatNumber8 } from './prize'
+import { t } from './i18n'
 import type { Draw } from './lottery'
 
 const SPACE_W = getTextWidth(' ')
@@ -49,11 +50,11 @@ interface Block {
 
 function blocksOf(d: Draw): Block[] {
   return [
-    { name: '特別獎', amount: '1000萬', items: [d.superPrize], exact: true },
-    { name: '特獎', amount: '200萬', items: d.spcPrizes, exact: true },
-    { name: '頭獎', amount: '20萬', items: d.firstPrizes, exact: false },
+    { name: t('prize.super'), amount: t('table.amount.super'), items: [d.superPrize], exact: true },
+    { name: t('prize.spc'), amount: t('table.amount.spc'), items: d.spcPrizes, exact: true },
+    { name: t('prize.first'), amount: t('table.amount.first'), items: d.firstPrizes, exact: false },
     // 增開六獎本來就只有 3 碼，照原樣排進同一張表（民國 111 年起各期都沒有）
-    { name: '增開六獎', amount: '200元', items: d.addSixth, exact: false },
+    { name: t('prize.addSixth'), amount: t('table.amount.addSixth'), items: d.addSixth, exact: false },
   ].filter(b => b.items.length > 0)
 }
 
@@ -158,9 +159,13 @@ export function numberTable(d: Draw, innerW: number): TableRow[] {
  * 末碼獎金階梯，一列 3 格。
  * v0.2.0 把它壓成一行註腳塞在第一屏，結果整個畫面最寬最密的一行是註腳（QA.md D-10）；
  * 這裡讓它自己成為一張卡，號碼表就乾淨了。
+ *
+ * 英文的 `Last 7  NT$40,000` 比中文的 `末7碼 4萬` 寬 91px，一列 3 格＝549px，
+ * 剛好還在 560px 內（測試守著）。再長就得改成一列 2 格。
  */
 export function ladderRows(): string[] {
-  const items = ['末3碼 200元', '末4碼 1千', '末5碼 4千', '末6碼 1萬', '末7碼 4萬']
+  const items = ([[3, 'amount.sixth'], [4, 'amount.fifth'], [5, 'amount.fourth'], [6, 'amount.third'], [7, 'amount.second']] as const)
+    .map(([digits, amountKey]) => t('ladder.item', digits, t(amountKey)))
   const w = Math.max(...items.map(getTextWidth)) + GRID_GAP
   return chunk(items, 3).map(r => r.map((c, i) => (i === r.length - 1 ? c : padTo(c, w))).join(''))
 }

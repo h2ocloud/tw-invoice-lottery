@@ -18,13 +18,14 @@
  */
 
 import { SEED_DRAWS } from './seed'
+import { getLang, isLangPref, t, MONTH_ABBR, type LangPref } from './i18n'
 
 /** 一期的開獎結果。所有號碼都是純數字字串，長度固定（8 碼／末 3 碼）。 */
 export interface Draw {
   /** 期別代碼 yyyMM，民國年 3 碼 + 期別起始月 2 碼，例如 11505 = 115 年 5-6 月 */
   term: string
-  /** 給人看的期別，例如 `115年 5-6月` */
-  label: string
+  // ⚠️ v0.5.0 拿掉了 `label`：它是抓取當下算好存進快取的字串，換語言之後會留在舊語言，
+  //    而且快取裡的那份永遠不會更新。給人看的期別一律在畫面上現算（`termLabel(term)`）。
   /** 特別獎 8 碼，1000 萬 */
   superPrize: string
   /** 特獎 8 碼，法規允許 1~3 組（實務上長年 1 組），200 萬 */
@@ -52,9 +53,15 @@ export function termParts(term: string): { rocYear: number; startMonth: number }
   return { rocYear: Number(term.slice(0, 3)), startMonth: Number(term.slice(3)) }
 }
 
+/**
+ * 期別的人話標籤。中文用民國年（`115年 5-6月`），英文用西元＋月份縮寫（`2026 May-Jun`）——
+ * 民國年對英文使用者是無法解讀的數字，換算成西元才是「翻譯」，照抄 115 不是。
+ */
 export function termLabel(term: string): string {
   const { rocYear, startMonth } = termParts(term)
-  return `${rocYear}年 ${startMonth}-${startMonth + 1}月`
+  return getLang() === 'en'
+    ? t('term.label', rocYear + 1911, MONTH_ABBR[startMonth - 1], MONTH_ABBR[startMonth])
+    : t('term.label', rocYear, startMonth, startMonth + 1)
 }
 
 /** 期別的開獎日（西元 Date，當地時間 00:00）。 */
@@ -103,7 +110,7 @@ export function latestDrawnTerm(now = new Date()): string {
 /** 下一期的開獎日文字，用在「尚未開獎」的畫面上。 */
 export function nextDrawText(term: string): string {
   const d = drawDate(shiftTerm(term, 1))
-  return `${d.getMonth() + 1}/${d.getDate()} 開獎`
+  return t('draw.next', d.getMonth() + 1, d.getDate())
 }
 
 // ---------- 兌領期 ----------
@@ -165,6 +172,16 @@ export function rocDate(d: Date): string {
   return `${d.getFullYear() - 1911}/${d.getMonth() + 1}/${d.getDate()}`
 }
 
+/**
+ * 畫面上的日期。中文走民國年（發票、兌領期公告都是民國年，換成西元反而對不上手上那張紙），
+ * 英文走西元。
+ */
+export function dateText(d: Date): string {
+  return getLang() === 'en'
+    ? `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`
+    : rocDate(d)
+}
+
 // ---------- 解析 ----------
 
 /**
@@ -207,7 +224,6 @@ export function parseDrawPage(raw: string, term: string): Draw | null {
 
   return {
     term,
-    label: termLabel(term),
     superPrize,
     spcPrizes,
     firstPrizes,
@@ -256,7 +272,6 @@ async function fromSourceUrl(term: string): Promise<Draw | null> {
   if (!/^\d{8}$/.test(String(j.superPrize ?? '')) || firstPrizes.length === 0) return null
   return {
     term,
-    label: termLabel(term),
     superPrize: String(j.superPrize),
     spcPrizes: (j.spcPrizes ?? []).map(String).filter((s: string) => /^\d{8}$/.test(s)),
     firstPrizes,
@@ -315,7 +330,7 @@ export function seedDraw(now = new Date()): Draw | null {
   const wanted = latestDrawnTerm(now)
   const pick = SEED_DRAWS.find(d => d.term === wanted) ?? SEED_DRAWS[0]
   if (!pick) return null
-  return { ...pick, label: termLabel(pick.term), origin: 'seed', fetchedAt: '' }
+  return { ...pick, origin: 'seed', fetchedAt: '' }
 }
 
 // ---------- 快取：一期只變一次，過期點就是下一次開獎 ----------
@@ -326,6 +341,7 @@ export function seedDraw(now = new Date()): Draw | null {
 // 跳版之後舊 key 自然被忽略（連讀都不會讀到），第一次開會重抓一次，不會崩。
 const DRAW_KEY = 'eveninvoice.draws.v3'
 const LIST_KEY = 'eveninvoice.invoices.v1'
+const LANG_KEY = 'eveninvoice.lang.v1'
 /** 快取保留幾期。眼鏡只會用到當期＋上一期，多留兩期給手機端往回翻。 */
 const CACHE_KEEP = 4
 
@@ -428,4 +444,17 @@ export async function readInvoices(kv: Kv): Promise<string[]> {
 
 export async function writeInvoices(kv: Kv, list: string[]): Promise<void> {
   await kvSet(kv, LIST_KEY, JSON.stringify(list))
+}
+
+/**
+ * 語言偏好。存的是 `zh` / `en` / `auto` 三種，`auto` 也要存下來——
+ * 使用者從英文切回「自動」是一個明確的選擇，不能跟「還沒選過」混為一談。
+ */
+export async function readLangPref(kv: Kv): Promise<LangPref> {
+  const raw = await kvGet(kv, LANG_KEY)
+  return isLangPref(raw) ? raw : 'auto'
+}
+
+export async function writeLangPref(kv: Kv, pref: LangPref): Promise<void> {
+  await kvSet(kv, LANG_KEY, pref)
 }

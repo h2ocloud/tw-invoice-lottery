@@ -7,13 +7,14 @@
  */
 
 import type { Draw } from './lottery'
+import { t, type TKey } from './i18n'
 
 export interface Tier {
   /** 獎項名稱 */
   name: string
   /** 獎金（元） */
   amount: number
-  /** 給人看的獎金，例如 `1,000萬` */
+  /** 給人看的獎金，例如 `1,000萬` / `NT$10,000,000` */
   amountText: string
   /**
    * true＝必須 **8 碼全同**才中，末 3 碼單獨相同不算（特別獎、特獎）。
@@ -22,25 +23,36 @@ export interface Tier {
   exact: boolean
 }
 
-const TIERS = {
-  super: { name: '特別獎', amount: 10_000_000, amountText: '1,000萬', exact: true },
-  spc: { name: '特獎', amount: 2_000_000, amountText: '200萬', exact: true },
-  first: { name: '頭獎', amount: 200_000, amountText: '20萬', exact: false },
-  second: { name: '二獎', amount: 40_000, amountText: '4萬', exact: false },
-  third: { name: '三獎', amount: 10_000, amountText: '1萬', exact: false },
-  fourth: { name: '四獎', amount: 4_000, amountText: '4千', exact: false },
-  fifth: { name: '五獎', amount: 1_000, amountText: '1千', exact: false },
-  sixth: { name: '六獎', amount: 200, amountText: '200元', exact: false },
-  addSixth: { name: '增開六獎', amount: 200, amountText: '200元', exact: false },
-} as const satisfies Record<string, Tier>
+/**
+ * 獎項的**不變量**（金額、比對規則）與**字串**分開放：
+ * 語言可以在執行中切換，所以 `Tier` 必須是呼叫當下才組出來的，不能是模組載入時就凍好的常數。
+ */
+const TIER_DEFS = {
+  super: { name: 'prize.super', amount: 10_000_000, amountText: 'amount.super', exact: true },
+  spc: { name: 'prize.spc', amount: 2_000_000, amountText: 'amount.spc', exact: true },
+  first: { name: 'prize.first', amount: 200_000, amountText: 'amount.first', exact: false },
+  second: { name: 'prize.second', amount: 40_000, amountText: 'amount.second', exact: false },
+  third: { name: 'prize.third', amount: 10_000, amountText: 'amount.third', exact: false },
+  fourth: { name: 'prize.fourth', amount: 4_000, amountText: 'amount.fourth', exact: false },
+  fifth: { name: 'prize.fifth', amount: 1_000, amountText: 'amount.fifth', exact: false },
+  sixth: { name: 'prize.sixth', amount: 200, amountText: 'amount.sixth', exact: false },
+  addSixth: { name: 'prize.addSixth', amount: 200, amountText: 'amount.addSixth', exact: false },
+} as const satisfies Record<string, { name: TKey; amount: number; amountText: TKey; exact: boolean }>
+
+export type TierId = keyof typeof TIER_DEFS
+
+export function tier(id: TierId): Tier {
+  const d = TIER_DEFS[id]
+  return { name: t(d.name), amount: d.amount, amountText: t(d.amountText), exact: d.exact }
+}
 
 /** 二~六獎：比對末 N 碼，由高到低排好，第一個中的就是最高獎。 */
-const TAIL_TIERS: Array<{ digits: number; tier: Tier }> = [
-  { digits: 7, tier: TIERS.second },
-  { digits: 6, tier: TIERS.third },
-  { digits: 5, tier: TIERS.fourth },
-  { digits: 4, tier: TIERS.fifth },
-  { digits: 3, tier: TIERS.sixth },
+const TAIL_TIERS: Array<{ digits: number; id: TierId }> = [
+  { digits: 7, id: 'second' },
+  { digits: 6, id: 'third' },
+  { digits: 5, id: 'fourth' },
+  { digits: 4, id: 'fifth' },
+  { digits: 3, id: 'sixth' },
 ]
 
 export interface Hit {
@@ -56,18 +68,18 @@ export interface Hit {
  */
 export function checkInvoice(invoice: string, draw: Draw): Hit | null {
   if (!/^\d{8}$/.test(invoice)) return null
-  const hit = (tier: Tier): Hit => ({ invoice, tier })
+  const hit = (id: TierId): Hit => ({ invoice, tier: tier(id) })
 
-  if (invoice === draw.superPrize) return hit(TIERS.super)
-  if (draw.spcPrizes.includes(invoice)) return hit(TIERS.spc)
-  if (draw.firstPrizes.includes(invoice)) return hit(TIERS.first)
+  if (invoice === draw.superPrize) return hit('super')
+  if (draw.spcPrizes.includes(invoice)) return hit('spc')
+  if (draw.firstPrizes.includes(invoice)) return hit('first')
 
-  for (const { digits, tier } of TAIL_TIERS) {
+  for (const { digits, id } of TAIL_TIERS) {
     const tail = invoice.slice(-digits)
-    if (draw.firstPrizes.some(p => p.slice(-digits) === tail)) return hit(tier)
+    if (draw.firstPrizes.some(p => p.slice(-digits) === tail)) return hit(id)
   }
   // 增開六獎跟六獎同額，排在六獎之後判定不影響金額，但名稱要顯示正確的那一個
-  if (draw.addSixth.includes(invoice.slice(-3))) return hit(TIERS.addSixth)
+  if (draw.addSixth.includes(invoice.slice(-3))) return hit('addSixth')
   return null
 }
 

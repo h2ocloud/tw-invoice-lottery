@@ -9,7 +9,7 @@ import type { Draw } from './lottery'
  * 兩種情況畫面都會標「內建」，絕不冒充當期即時資料。
  * 新版打包前建議更新最上面那一筆（新的一期在前）。
  */
-export const SEED_DRAWS: Array<Omit<Draw, 'label' | 'origin' | 'fetchedAt'>> = [
+export const SEED_DRAWS: Array<Omit<Draw, 'origin' | 'fetchedAt'>> = [
   {
     term: '11505',
     superPrize: '38548029',

@@ -21,6 +21,7 @@ const load = (f) => import(bundle(f))
 const L = await load('lottery.ts')
 const P = await load('prize.ts')
 const Y = await load('layout.ts')
+const I = await load('i18n.ts')
 
 let pass = 0, fail = 0
 const eq = (name, got, want) => {
@@ -220,6 +221,94 @@ for (const left of ['115年 5-6月', '上期 115年 3-4月', '舊期 110年 11-1
   const total = [left, mid, right].reduce((n, s) => n + getTextWidth(s), 0) + 2 * getTextWidth(' ')
   eq(`頂列三段放得下(${String(total).padStart(3)}px) ${left}`, total <= INNER - Math.ceil(getTextWidth(' ') * 2), true)
 }
+
+// ============================================================================
+// 英文版（v0.5.0）。
+//
+// 換語言真正的風險不是翻錯字，是**版面爆掉**：同一句話英文常常是中文的 1.5~2 倍寬
+// （`Special Prize` 109px vs `特別獎` 60px），而 G2 的字級不可調、行高固定 27px、
+// 一行只有 560px。所以英文段做的事跟中文段一樣——每一句都量、號碼表重新算欄位。
+// ============================================================================
+
+console.log('\n=== 英文：字串表完整性 ===')
+{
+  const missing = I.KEYS.filter(k => { I.setLang('en'); const en = I.t(k); I.setLang('zh'); return !en })
+  eq('每個 key 都有英文', missing, [])
+}
+
+I.setLang('en')
+
+console.log('\n=== 英文：期別與日期改西元 ===')
+eq('termLabel 11505 → 2026 May-Jun', L.termLabel('11505'), '2026 May-Jun')
+eq('termLabel 11511 → 2026 Nov-Dec', L.termLabel('11511'), '2026 Nov-Dec')
+eq('termLabel 11001 → 2021 Jan-Feb', L.termLabel('11001'), '2021 Jan-Feb')
+eq('nextDrawText 11505 → Draw 9/25', L.nextDrawText('11505'), 'Draw 9/25')
+eq('dateText 走西元（中文那邊仍是民國）', L.dateText(new Date(2026, 10, 5)), '2026/11/5')
+eq('rocDate 不受語言影響（發票上印的是民國年）', L.rocDate(new Date(2026, 10, 5)), '115/11/5')
+eq('獎項名稱走官方英文', ['super', 'spc', 'first', 'addSixth'].map(id => P.tier(id).name),
+  ['Special Prize', 'Grand Prize', 'First Prize', 'Additional Sixth Prize'])
+eq('對獎結果的獎金寫全（NT$）', P.tier('sixth').amountText, 'NT$200')
+
+console.log('\n=== 英文：號碼表（欄寬要自己重算，不是照抄中文的）===')
+const enRows = table(draw)
+eq('英文仍然 3 列', enRows.length, 3)
+eq('英文仍然三組頭獎並排在同一列', enRows[2].items, ['24121 106', '28589 937', '83663 333'])
+eq('標籤欄換成英文', enRows.map(r => r.text.trimEnd().split(/\s{2,}/)[0]),
+  ['Special Prize', 'Grand Prize', 'First Prize'])
+for (const d of [draw, legalMax, absurd, widest]) {
+  for (const r of table(d)) {
+    eq(`英文號碼表一列放得下(${String(getTextWidth(r.text)).padStart(3)}px) ${r.text.trimEnd().slice(0, 46)}`,
+      measureTextWrap(r.text, INNER).lineCount, 1)
+  }
+}
+eq('英文的法規上限一樣一個號碼都不漏',
+  table(legalMax).flatMap(r => r.items).map(s => s.replace(/ /g, '')),
+  ['38548029', ...legalMax.spcPrizes, ...legalMax.firstPrizes, ...legalMax.addSixth])
+for (const r of Y.ladderRows()) {
+  eq(`英文末碼階梯一列放得下(${String(getTextWidth(r)).padStart(3)}px) ${r.trimEnd()}`, measureTextWrap(r, INNER).lineCount, 1)
+}
+
+console.log('\n=== 英文：每一句都量過寬度 ===')
+// 手機那頁是一般網頁，會自己換行，不受 560px 管；片語是拼進別的句子裡的零件，單獨量沒有意義。
+const PHONE_ONLY = new Set(I.KEYS.filter(k => k.startsWith('ui.')).concat(['err.fetch']))
+const FRAGMENT = new Set([...I.KEYS.filter(k => /^(prize|amount|table\.amount)\./.test(k)),
+  'term.label', 'term.prev', 'term.old', 'draw.next', 'ladder.item', 'ellipsis'])
+/** 最寬的期別（11 月期：兩位數月份 + Nov-Dec）與最寬的日期，全部用最壞情況帶進去。 */
+const wTerm = L.termLabel('11011')
+const wDate = L.dateText(new Date(2021, 11, 28))
+const SAMPLES = {
+  'foot.exact': [], 'foot.first': [],
+  'ladder.head': [], 'ladder.foot': [],
+  'my.head': [12], 'my.none': [], 'my.checked': [wTerm], 'my.wins': [12], 'my.wins1': [],
+  'my.more': [7], 'my.total': ['10,200,400'],
+  'info.head': [wTerm], 'info.drawn': [wDate], 'info.claim': [wDate, wDate], 'info.claimEst': [wDate, wDate],
+  'info.next': [wTerm, L.nextDrawText('11011')], 'info.srcRemote': [], 'info.srcSeed': [],
+  'claim.from': [wDate], 'claim.expired': [wDate], 'claim.byEst': [wDate], 'claim.last': [wDate],
+  'claim.byDays': [wDate, 30], 'claim.by': [wDate],
+  'hint.pending': [wTerm], 'hint.seed': [], 'hint.offline': [wTerm], 'err.noTerm': [wTerm],
+  'load.loading': [], 'load.failTitle': [], 'load.failHint': [],
+}
+// 沒被分類的 key 一律當成錯誤：新增字串卻沒量寬度，正是換語言最常見的破法
+eq('每個上眼鏡的 key 都被量過', I.KEYS.filter(k => !PHONE_ONLY.has(k) && !FRAGMENT.has(k) && !(k in SAMPLES)), [])
+for (const [key, args] of Object.entries(SAMPLES)) {
+  const s = I.t(key, ...args)
+  eq(`一行放得下(${String(getTextWidth(s)).padStart(3)}px) ${s}`, measureTextWrap(s, INNER).lineCount, 1)
+}
+// 中獎清單那一行是「號碼 + 獎項 + 獎金」拼出來的，最長的組合是增開六獎
+for (const id of ['super', 'spc', 'first', 'second', 'third', 'fourth', 'fifth', 'sixth', 'addSixth']) {
+  const tier = P.tier(id)
+  const line = `${P.formatNumber8('24121106', !tier.exact)}   ${tier.name} ${tier.amountText}`
+  eq(`中獎列放得下(${String(getTextWidth(line)).padStart(3)}px) ${line}`, measureTextWrap(line, INNER).lineCount, 1)
+}
+// 頂列三段（左期別 / 中頁碼 / 右時間）
+for (const left of [L.termLabel('11505'), I.t('term.prev') + L.termLabel('11503'), I.t('term.old') + wTerm]) {
+  const [mid, right] = ['1/6', '12/28 WED 18:29']
+  const total = [left, mid, right].reduce((n, s) => n + getTextWidth(s), 0) + 2 * getTextWidth(' ')
+  eq(`英文頂列三段放得下(${String(total).padStart(3)}px) ${left}`, total <= INNER - Math.ceil(getTextWidth(' ') * 2), true)
+}
+
+I.setLang('zh')
+eq('切回中文（預設語言不會被測試污染）', L.termLabel('11505'), '115年 5-6月')
 
 console.log(`\n${fail === 0 ? 'PASS' : 'FAIL'}  ${pass} passed, ${fail} failed`)
 process.exit(fail ? 1 : 0)

@@ -16,17 +16,20 @@ import {
   writeDrawCache,
   readInvoices,
   writeInvoices,
+  readLangPref,
+  writeLangPref,
   seedDraw,
   shiftTerm,
   termLabel,
   drawDate,
   claimInfo,
-  rocDate,
+  dateText,
   type Draw,
 } from './lottery'
 import { checkAll, parseInvoiceList, formatNumber8, type Hit } from './prize'
 import { numberTable, ladderRows } from './layout'
 import { dateTimeText } from './status'
+import { t, setLang, resolveLang, langFromQuery, type LangPref } from './i18n'
 
 /**
  * EvenInvoice — 對統一發票中獎號碼。
@@ -48,7 +51,11 @@ import { dateTimeText } from './status'
  *
  * 眼鏡端：tap 換下一張卡、上滑看上一期、下滑回最新一期、double-tap 離開。
  *         全手動不自動輪播——對獎的節奏由手上那疊發票決定，不該由計時器決定。
- * 手機端：換期別、重新抓、貼上自己的發票號碼做比對。
+ * 手機端：換期別、重新抓、貼上自己的發票號碼做比對、切語言。
+ *
+ * v0.5.0 補上中英雙語（`app.json` 從首版就宣告支援 en，但畫面一直只有中文）。
+ * 換語言不是換字串而已——英文同一句話常常長 1.5~2 倍，每個畫面的換行都要重算，
+ * 所以字串表（`i18n.ts`）與寬度測試（`logic_test.mjs` 的英文段）是一起做的。
  */
 
 // ---------- G2 幾何：576×288、LVGL 行高 27px、字級不可調 ----------
@@ -166,14 +173,15 @@ function vcenter(text: string): string {
 /** 超出行數配額就二分法截斷，寧可少字也不要溢出容器（溢出＝角落長出 LVGL 捲軸）。 */
 function clampLines(text: string, maxLines: number): string {
   if (!text || measureTextWrap(text, INNER_W).lineCount <= maxLines) return text
+  const dots = t('ellipsis')
   let lo = 0
   let hi = text.length
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1
-    if (measureTextWrap(text.slice(0, mid) + '…', INNER_W).lineCount <= maxLines) lo = mid
+    if (measureTextWrap(text.slice(0, mid) + dots, INNER_W).lineCount <= maxLines) lo = mid
     else hi = mid - 1
   }
-  return text.slice(0, lo).trimEnd() + '…'
+  return text.slice(0, lo).trimEnd() + dots
 }
 
 /**
@@ -236,7 +244,7 @@ function numberTableCards(d: Draw): Card[] {
     // （這兩個獎的號碼不隔末 3 碼），註腳的角色從「滅火」變成「印證」——
     // 讀者看到 38548029 沒有空白、註腳說要 8 碼全同，兩邊互相確認。
     // 只有頭獎的續頁講的是另一件事：那裡末 3 碼真的算。
-    foot: page.some(r => r.exact) ? '特別獎·特獎 8 碼全同 · 末 3 碼不算' : '頭獎末 3 碼相同即中 200 元',
+    foot: page.some(r => r.exact) ? t('foot.exact') : t('foot.first'),
     spread: true,
     table: true,
   }))
@@ -245,9 +253,9 @@ function numberTableCards(d: Draw): Card[] {
 /** 末碼獎金階梯自己一張卡（v0.2.0 是第一屏的註腳，把主角壓下去了，見 QA.md D-10）。 */
 function ladderCard(): Card {
   return {
-    head: '末碼對獎   比頭獎號碼',
+    head: t('ladder.head'),
     lines: ladderRows(),
-    foot: '同時中多個獎只能領最高的一個',
+    foot: t('ladder.foot'),
     spread: true,
     table: true,
   }
@@ -256,9 +264,9 @@ function ladderCard(): Card {
 function myInvoiceCard(d: Draw): Card {
   if (!hits.length) {
     return {
-      head: `我的發票   ${invoices.length} 張`,
-      lines: ['這期都沒中'],
-      foot: `已比對 ${d.label}`,
+      head: t('my.head', invoices.length),
+      lines: [t('my.none')],
+      foot: t('my.checked', termLabel(d.term)),
     }
   }
   const total = hits.reduce((s, h) => s + h.tier.amount, 0)
@@ -266,22 +274,22 @@ function myInvoiceCard(d: Draw): Card {
   // 號碼排版跟著中的那個獎走：中特別獎／特獎的印連續 8 碼，跟號碼表上那一列長得一模一樣。
   // 同一串數字在同一支 app 裡出現兩種形狀，等於自己拆自己的招牌（v0.4.0）。
   const shown = hits.slice(0, 4).map(h => `${formatNumber8(h.invoice, !h.tier.exact)}   ${h.tier.name} ${h.tier.amountText}`)
-  if (hits.length > 4) shown[3] = `…還有 ${hits.length - 3} 張`
+  if (hits.length > 4) shown[3] = t('my.more', hits.length - 3)
   return {
-    head: `中了 ${hits.length} 張`,
+    head: hits.length === 1 ? t('my.wins1') : t('my.wins', hits.length),
     lines: shown,
-    foot: `合計 ${comma(total)} 元`,
+    foot: t('my.total', comma(total)),
   }
 }
 
 function infoCard(d: Draw): Card {
   const lines: string[] = []
   const c = claimInfo(d)
-  lines.push(`開獎 ${rocDate(drawDate(d.term))}`)
-  lines.push(`兌領 ${rocDate(c.start)} - ${rocDate(c.end)}${c.exact ? '' : '（推算）'}`)
-  lines.push(`下期 ${termLabel(shiftTerm(d.term, 1))}  ${nextDrawText(d.term)}`)
-  lines.push(d.origin === 'seed' ? '來源 內建快照（未連線）' : '來源 財政部稅務入口網')
-  return { head: `${d.label}   資料`, lines, foot: '' }
+  lines.push(t('info.drawn', dateText(drawDate(d.term))))
+  lines.push(t(c.exact ? 'info.claim' : 'info.claimEst', dateText(c.start), dateText(c.end)))
+  lines.push(t('info.next', termLabel(shiftTerm(d.term, 1)), nextDrawText(d.term)))
+  lines.push(t(d.origin === 'seed' ? 'info.srcSeed' : 'info.srcRemote'))
+  return { head: t('info.head', termLabel(d.term)), lines, foot: '' }
 }
 
 /**
@@ -289,13 +297,13 @@ function infoCard(d: Draw): Card {
  * 衍生規則（末碼階梯）跟自己的發票排在後面，因為它們都不是「拿發票在比」的那一刻要看的東西。
  */
 function buildCards(): Card[] {
-  if (loading) return [{ head: '', lines: ['讀取中獎號碼…'], foot: '' }]
+  if (loading) return [{ head: '', lines: [t('load.loading')], foot: '' }]
   if (!draw) {
     // 眼鏡上只給「我現在能做什麼」，技術原因留在 console 跟手機那頁——
     // 戴著眼鏡的人對 `Load failed` 這種字串無能為力。
     return [{
       head: '',
-      lines: ['讀不到中獎號碼', termError || '連上網路後再開一次'],
+      lines: [t('load.failTitle'), termError || t('load.failHint')],
       foot: '',
     }]
   }
@@ -310,12 +318,12 @@ function buildCards(): Card[] {
 // ---------- 畫面 ----------
 
 function termPrefix(): string {
-  return termOffset === 0 ? '' : termOffset === 1 ? '上期 ' : '舊期 '
+  return termOffset === 0 ? '' : t(termOffset === 1 ? 'term.prev' : 'term.old')
 }
 
 function renderTopbar() {
-  const t = currentTerm()
-  const left = t ? termPrefix() + termLabel(t) : ''
+  const term = currentTerm()
+  const left = term ? termPrefix() + termLabel(term) : ''
   const mid = cards.length > 1 ? `${cardIndex + 1}/${cards.length}` : ''
   push(5, 'topbar', threeUp(left, mid, dateTimeText()))
 }
@@ -329,21 +337,21 @@ function renderTopbar() {
  */
 function claimText(d: Draw): string {
   const c = claimInfo(d)
-  const end = rocDate(c.end)
-  if (c.state === 'before') return `${rocDate(c.start)} 起可兌領`
-  if (c.state === 'expired') return `已逾兌領期 · ${end} 截止`
-  if (!c.exact) return `兌領至 ${end}（推算）`
-  if (c.daysLeft === 0) return `今天是兌領最後一天 · ${end}`
-  if (c.daysLeft <= 30) return `兌領至 ${end} · 剩 ${c.daysLeft} 天`
-  return `兌領至 ${end}`
+  const end = dateText(c.end)
+  if (c.state === 'before') return t('claim.from', dateText(c.start))
+  if (c.state === 'expired') return t('claim.expired', end)
+  if (!c.exact) return t('claim.byEst', end)
+  if (c.daysLeft === 0) return t('claim.last', end)
+  if (c.daysLeft <= 30) return t('claim.byDays', end, c.daysLeft)
+  return t('claim.by', end)
 }
 
 function hintText(): string {
   if (loading) return ''
   if (termError) return center(termError)
-  if (pendingTerm) return center(`${termLabel(pendingTerm)} 尚未開獎`)
-  if (draw?.origin === 'seed') return center('內建快照 · 連上網路後自動更新')
-  if (degraded) return center(`離線 · 顯示 ${draw?.label ?? ''} 舊資料`)
+  if (pendingTerm) return center(t('hint.pending', termLabel(pendingTerm)))
+  if (draw?.origin === 'seed') return center(t('hint.seed'))
+  if (degraded) return center(t('hint.offline', draw ? termLabel(draw.term) : ''))
   return draw ? center(claimText(draw)) : ''
 }
 
@@ -488,7 +496,7 @@ async function loadBase(force = false) {
   } else {
     try {
       const res = await fetchDraw()
-      if (!res) throw new Error('抓不到開獎資料')
+      if (!res) throw new Error(t('err.fetch'))
       baseTerm = res.draw.term
       pendingTerm = res.pendingTerm
       loaded[baseTerm] = res.draw
@@ -551,7 +559,7 @@ async function setOffset(offset: number) {
     loading = false
   }
   draw = loaded[term] ?? null
-  if (!draw) termError = `${termLabel(term)} 查無資料`
+  if (!draw) termError = t('err.noTerm', termLabel(term))
   recheck()
   render()
 }
@@ -559,7 +567,23 @@ async function setOffset(offset: number) {
 // ---------- 手機端 companion ----------
 
 const app = document.querySelector<HTMLDivElement>('#app')!
-app.innerHTML = `
+const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
+
+// 換語言要整頁重掛（標籤、按鈕、提示全在字串表裡），所以這些是 let 不是 const。
+let mirrorEl!: HTMLPreElement
+let statusEl!: HTMLDivElement
+let srcEl!: HTMLSpanElement
+let listEl!: HTMLTextAreaElement
+let hitsEl!: HTMLUListElement
+let refreshBtn!: HTMLButtonElement
+
+/**
+ * 手機那頁整頁重掛＋重綁事件。
+ * 只改 textContent 的話，每加一個字串就要多記得改一處；重掛只有一份真相（模板本身）。
+ * 使用者輸入中的內容由 `invoices` 帶回來，不會因為換語言而掉字。
+ */
+function mountApp() {
+  app.innerHTML = `
   <main class="term">
     <div class="row"><span class="brand">EVENINVOICE</span><span id="src" class="dim"></span></div>
 
@@ -567,32 +591,75 @@ app.innerHTML = `
     <div id="status" class="status"></div>
 
     <div class="grid3">
-      <button id="prev" class="btn sm">◀ 上期</button>
-      <button id="refresh" class="btn sm">重新抓取</button>
-      <button id="next" class="btn sm">下期 ▶</button>
+      <button id="prev" class="btn sm">${t('ui.prev')}</button>
+      <button id="refresh" class="btn sm">${t('ui.refresh')}</button>
+      <button id="next" class="btn sm">${t('ui.next')}</button>
     </div>
 
     <section class="sect">
-      <div class="label">我的發票號碼（一行一組，只取 8 位數字）</div>
+      <div class="label">${t('ui.listLabel')}</div>
       <textarea id="list" placeholder="AB-12345678&#10;CD-87654321&#10;24121106" spellcheck="false" inputmode="numeric"></textarea>
       <div class="grid2">
-        <button id="save" class="btn sm">存檔並比對</button>
-        <button id="clear" class="btn sm">清空</button>
+        <button id="save" class="btn sm">${t('ui.save')}</button>
+        <button id="clear" class="btn sm">${t('ui.clear')}</button>
       </div>
       <ul id="hits" class="hits"></ul>
-      <p class="note">存在眼鏡 app 的本機儲存，不會上傳。<br>
-      眼鏡：tap 換下一張　·　上滑看上一期　·　下滑回最新一期　·　double-tap 離開</p>
+      <p class="note">${t('ui.note1')}<br>${t('ui.note2')}</p>
+    </section>
+
+    <section class="sect">
+      <div class="label">${t('ui.lang')}</div>
+      <div class="grid3">
+        <button id="lang-zh" class="btn sm${langPref === 'zh' ? ' on' : ''}">中文</button>
+        <button id="lang-en" class="btn sm${langPref === 'en' ? ' on' : ''}">English</button>
+        <button id="lang-auto" class="btn sm${langPref === 'auto' ? ' on' : ''}">${t('ui.langAuto')}</button>
+      </div>
     </section>
   </main>
 `
+  mirrorEl = el<HTMLPreElement>('mirror')
+  statusEl = el<HTMLDivElement>('status')
+  srcEl = el<HTMLSpanElement>('src')
+  listEl = el<HTMLTextAreaElement>('list')
+  hitsEl = el<HTMLUListElement>('hits')
+  refreshBtn = el<HTMLButtonElement>('refresh')
+  listEl.value = invoices.join('\n')
 
-const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
-const mirrorEl = el<HTMLPreElement>('mirror')
-const statusEl = el<HTMLDivElement>('status')
-const srcEl = el<HTMLSpanElement>('src')
-const listEl = el<HTMLTextAreaElement>('list')
-const hitsEl = el<HTMLUListElement>('hits')
-const refreshBtn = el<HTMLButtonElement>('refresh')
+  refreshBtn.addEventListener('click', async () => {
+    refreshBtn.disabled = true
+    refreshBtn.textContent = t('ui.refreshing')
+    await loadBase(true)
+    refreshBtn.textContent = t('ui.refresh')
+    refreshBtn.disabled = false
+  })
+
+  // 手機端不受 MAX_BACK 限制（要查更舊的期別是在手機上做的事，不是戴著眼鏡做的事）
+  for (const [id, delta] of [['prev', 1], ['next', -1]] as const) {
+    el<HTMLButtonElement>(id).addEventListener('click', () => { void setOffset(Math.max(0, termOffset + delta)) })
+  }
+
+  el<HTMLButtonElement>('save').addEventListener('click', async () => {
+    invoices = parseInvoiceList(listEl.value)
+    await writeInvoices(bridge, invoices)
+    listEl.value = invoices.join('\n')
+    cardIndex = 0
+    recheck()
+    render()
+  })
+
+  el<HTMLButtonElement>('clear').addEventListener('click', async () => {
+    invoices = []
+    hits = []
+    listEl.value = ''
+    await writeInvoices(bridge, [])
+    cardIndex = 0
+    render()
+  })
+
+  for (const pref of ['zh', 'en', 'auto'] as const) {
+    el<HTMLButtonElement>(`lang-${pref}`).addEventListener('click', () => { void applyLangPref(pref) })
+  }
+}
 
 /** 手機那頁鏡射眼鏡當下那張卡，調版面時不用一直看模擬器。 */
 function mirror() {
@@ -602,11 +669,13 @@ function mirror() {
     : ''
   // 技術性的失敗原因只出現在手機這頁（眼鏡上放的是「怎麼辦」）
   statusEl.textContent = loadError
-    ? `抓取失敗：${loadError}`
+    ? t('ui.fetchFail', loadError)
     : draw ? claimText(draw) : ''
   statusEl.classList.toggle('warn', Boolean(loadError) || (!!draw && claimInfo(draw).state === 'expired'))
-  const origin = !draw ? '' : draw.origin === 'remote' ? '線上' : draw.origin === 'cache' ? '快取' : '內建快照'
-  srcEl.textContent = draw ? `${termPrefix()}${draw.label} · ${origin}` : loading ? '載入中' : '無資料'
+  const origin = !draw ? '' : t(draw.origin === 'remote' ? 'ui.srcRemote' : draw.origin === 'cache' ? 'ui.srcCache' : 'ui.srcSeed')
+  srcEl.textContent = draw
+    ? `${termPrefix()}${termLabel(draw.term)} · ${origin}`
+    : t(loading ? 'ui.loading' : 'ui.nodata')
   srcEl.classList.toggle('warn', draw?.origin === 'seed' || (!draw && !loading))
   renderHits()
 }
@@ -622,40 +691,30 @@ function renderHits() {
   }).join('')
 }
 
-refreshBtn.addEventListener('click', async () => {
-  refreshBtn.disabled = true
-  refreshBtn.textContent = '抓取中…'
-  await loadBase(true)
-  refreshBtn.textContent = '重新抓取'
-  refreshBtn.disabled = false
-})
+// ---------- 語言 ----------
 
-// 手機端不受 MAX_BACK 限制（要查更舊的期別是在手機上做的事，不是戴著眼鏡做的事）
-for (const [id, delta] of [['prev', 1], ['next', -1]] as const) {
-  el<HTMLButtonElement>(id).addEventListener('click', () => { void setOffset(Math.max(0, termOffset + delta)) })
+let langPref: LangPref = 'auto'
+
+/**
+ * 切語言＝改偏好、重掛手機頁、重畫眼鏡。
+ * `?lang=` 在的時候仍然存偏好（使用者按了就是按了），只是這個 session 的顯示由 query 決定。
+ */
+async function applyLangPref(pref: LangPref) {
+  langPref = pref
+  await writeLangPref(bridge, pref)
+  setLang(langFromQuery() ?? resolveLang(pref))
+  document.documentElement.lang = resolveLang(pref) === 'en' ? 'en' : 'zh-Hant'
+  mountApp()
+  render()
 }
-
-el<HTMLButtonElement>('save').addEventListener('click', async () => {
-  invoices = parseInvoiceList(listEl.value)
-  await writeInvoices(bridge, invoices)
-  listEl.value = invoices.join('\n')
-  cardIndex = 0
-  recheck()
-  render()
-})
-
-el<HTMLButtonElement>('clear').addEventListener('click', async () => {
-  invoices = []
-  hits = []
-  listEl.value = ''
-  await writeInvoices(bridge, [])
-  cardIndex = 0
-  render()
-})
 
 // ---------- 起手 ----------
 
+langPref = await readLangPref(bridge)
+setLang(langFromQuery() ?? resolveLang(langPref))
+document.documentElement.lang = langFromQuery() === 'en' || resolveLang(langPref) === 'en' ? 'en' : 'zh-Hant'
+
 startClock()
 invoices = await readInvoices(bridge)
-listEl.value = invoices.join('\n')
+mountApp()
 await loadBase()
